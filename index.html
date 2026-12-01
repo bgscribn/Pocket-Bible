@@ -116,18 +116,6 @@
             font-family: "Newsreader", serif;
         }
 
-        .red-letter {
-            color: #e11d48;
-        }
-
-        .dark .red-letter {
-            color: #fb7185;
-        }
-
-        .sepia .red-letter {
-            color: #9f1239;
-        }
-
         .hl-yellow { background-color: rgba(253, 224, 71, .5); border-radius: 6px; }
         .hl-green  { background-color: rgba(110, 231, 183, .5); border-radius: 6px; }
         .hl-blue   { background-color: rgba(147, 197, 253, .5); border-radius: 6px; }
@@ -224,22 +212,11 @@
 
             <div class="flex items-center space-x-2">
                 <div class="relative inline-block">
-                    <select id="version-select" class="absolute inset-0 w-full h-full opacity-0 z-10 cursor-pointer bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
-                        <option value="CSB" class="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">Christian Standard Bible (CSB)</option>
-                        <option value="ESV" class="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">English Standard Version (ESV)</option>
-                        <option value="KJV" class="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">King James Version (KJV)</option>
-                        <option value="NKJV" class="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">New King James Version (NKJV)</option>
-                        <option value="NIV" class="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">New International Version (NIV)</option>
-                        <option value="NASB" class="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">New American Standard Bible (NASB)</option>
-                        <option value="ASV" class="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">American Standard Version (ASV)</option>
-                        <option value="TLB" class="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">The Living Bible (TLB)</option>
-                        <option value="NRSVUE" class="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">New Revised Standard Version (NRSVUE)</option>
-                        <option value="LSV" class="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">Legacy Standard Version (LSV)</option>
-                        <option value="WEB" class="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">World English Bible (WEB)</option>
-                    </select>
+                    <!-- Options are generated from BIBLE_VERSIONS in the script below -->
+                    <select id="version-select" class="absolute inset-0 w-full h-full opacity-0 z-10 cursor-pointer bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"></select>
 
                     <div id="version-display-pill" class="bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700/60 rounded-xl text-xs font-bold px-3 py-1.5 text-slate-800 dark:text-slate-200 flex items-center space-x-1.5 pointer-events-none">
-                        <span id="version-selected-abbr">CSB</span>
+                        <span id="version-selected-abbr">BSB</span>
                         <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400"></i>
                     </div>
                 </div>
@@ -252,14 +229,6 @@
 
         <!-- SETTINGS -->
         <div id="settings-panel" class="hidden px-5 py-4 bg-slate-50 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 text-sm space-y-4">
-            <div class="flex items-center justify-between">
-                <span class="font-medium text-slate-700 dark:text-slate-300">Words of Jesus in Red</span>
-                <label class="relative inline-flex items-center cursor-pointer">
-                    <input type="checkbox" id="toggle-red-letter" class="sr-only peer" checked>
-                    <div class="w-11 h-6 bg-slate-300 dark:bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-600"></div>
-                </label>
-            </div>
-
             <div class="flex items-center justify-between">
                 <span class="font-medium text-slate-700 dark:text-slate-300">Theme</span>
                 <div class="flex bg-slate-200 dark:bg-slate-800 rounded-xl p-1 space-x-1 border border-slate-300 dark:border-slate-700/60">
@@ -314,12 +283,12 @@
                     </p>
                     <div class="flex items-center space-x-2">
                         <span id="votd-ref" class="font-bold text-base text-amber-300 tracking-wide">John 3:16</span>
-                        <span id="votd-version-badge" class="text-[10px] uppercase font-bold bg-white/20 text-amber-200 px-2 py-0.5 rounded-md">CSB</span>
+                        <span id="votd-version-badge" class="text-[10px] uppercase font-bold bg-white/20 text-amber-200 px-2 py-0.5 rounded-md">BSB</span>
                     </div>
                 </div>
             </div>
 
-            <!-- IMMERSIVE MULTI-SECTION STUDY CARD -->
+            <!-- STUDY CARD FOR THE FEATURED VERSE -->
             <div class="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-md space-y-5">
                 <div class="flex items-center space-x-2 border-b border-slate-100 dark:border-slate-800 pb-3">
                     <div class="p-2 rounded-xl bg-brand-50 dark:bg-brand-900/40 text-brand-600 dark:text-brand-400">
@@ -393,15 +362,10 @@
                 </button>
             </div>
 
-            <div class="grid grid-cols-2 gap-2 w-full pt-0.5">
-                <button id="dock-act-speak" class="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl shadow-md flex items-center justify-center space-x-2 text-xs font-bold" title="Read Selected Verses Out Loud">
+            <div class="w-full pt-0.5">
+                <button id="dock-act-speak" class="w-full py-2.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl shadow-md flex items-center justify-center space-x-2 text-xs font-bold" title="Read Selected Verses Out Loud">
                     <i data-lucide="volume-2" class="w-4 h-4"></i>
-                    <span id="speak-btn-label">Read</span>
-                </button>
-
-                <button id="dock-act-sparkle" class="py-2.5 px-3 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl shadow-md flex items-center justify-center space-x-2 text-xs font-bold" title="Analyze & Explain Scripture">
-                    <i data-lucide="sparkles" class="w-4 h-4"></i>
-                    <span>Explain</span>
+                    <span id="speak-btn-label">Read Aloud</span>
                 </button>
             </div>
         </div>
@@ -457,27 +421,6 @@
         </div>
     </div>
 
-    <!-- EXPLANATION MODAL (FLOATING IN CENTER) -->
-    <div id="modal-explanation" class="fixed inset-0 bg-black/60 dark:bg-black/80 backdrop-blur-md z-50 hidden flex items-center justify-center p-4">
-        <div class="bg-white dark:bg-slate-900 rounded-3xl max-h-[82vh] w-full max-w-sm flex flex-col p-6 space-y-4 animate-fade-in border border-slate-200 dark:border-slate-800 shadow-2xl overflow-y-auto no-scrollbar">
-
-            <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
-                <div class="flex items-center space-x-2">
-                    <i data-lucide="sparkles" class="w-5 h-5 text-amber-500"></i>
-                    <h3 id="explanation-title" class="font-bold text-lg text-slate-900 dark:text-slate-100">Scripture Explanation</h3>
-                </div>
-
-                <button id="btn-close-explanation" class="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition">
-                    <i data-lucide="x" class="w-6 h-6"></i>
-                </button>
-            </div>
-
-            <div id="explanation-content" class="space-y-5 leading-relaxed text-base text-slate-800 dark:text-slate-200">
-                Select one or more verses and tap Explain.
-            </div>
-        </div>
-    </div>
-
 </div>
 
 <script>
@@ -503,25 +446,39 @@ const BIBLE_BOOKS = [
     ["2 John","NT",1],["3 John","NT",1],["Jude","NT",1],["Revelation","NT",22]
 ].map(([name, testament, chapters]) => ({name, testament, chapters}));
 
-const versionMap = { 
-    'KJV': 'kjv', 
-    'NKJV': 'kjv', 
-    'ASV': 'asv', 
-    'ESV': 'web', 
-    'CSB': 'web', 
-    'NIV': 'web', 
-    'NASB': 'asv', 
-    'TLB': 'web', 
-    'NRSVUE': 'web', 
-    'LSV': 'asv',
-    'WEB': 'web'
-};
+/*
+ * Only translations that bible-api.com actually serves are listed here, and each
+ * one is the real text. Copyrighted versions (ESV, NIV, CSB, NASB, NKJV, NRSVUE,
+ * TLB, LSB) are not available from any free API, so they are intentionally absent.
+ * To add one, you need a licensed source (e.g. API.Bible) and its own fetch code.
+ */
+const BIBLE_VERSIONS = [
+    { abbr: "BSB",    name: "Berean Standard Bible",               api: "bsb" },
+    { abbr: "WEB",    name: "World English Bible",                 api: "web" },
+    { abbr: "WEBBE",  name: "World English Bible, British Edition", api: "webbe" },
+    { abbr: "OEB-US", name: "Open English Bible, US Edition",      api: "oeb-us" },
+    { abbr: "OEB-CW", name: "Open English Bible, Commonwealth",    api: "oeb-cw" },
+    { abbr: "KJV",    name: "King James Version",                  api: "kjv" },
+    { abbr: "ASV",    name: "American Standard Version (1901)",    api: "asv" },
+    { abbr: "DARBY",  name: "Darby Bible",                         api: "darby" },
+    { abbr: "DRA",    name: "Douay-Rheims 1899 American Edition",  api: "dra" },
+    { abbr: "BBE",    name: "Bible in Basic English",              api: "bbe" }
+];
+
+const DEFAULT_VERSION = "BSB";
+
+function getVersionInfo(abbr) {
+    return BIBLE_VERSIONS.find(v => v.abbr === abbr) || BIBLE_VERSIONS.find(v => v.abbr === DEFAULT_VERSION);
+}
+
+// If an older saved choice (CSB, NIV, ESV...) is no longer offered, fall back safely
+const storedVersion = localStorage.getItem("bgs-version");
+const initialVersion = BIBLE_VERSIONS.some(v => v.abbr === storedVersion) ? storedVersion : DEFAULT_VERSION;
 
 const state = {
-    version: localStorage.getItem("bgs-version") || "CSB",
+    version: initialVersion,
     theme: localStorage.getItem("bgs-theme") || "system",
     fontSize: Number(localStorage.getItem("bgs-font-size") || 22),
-    redLetter: localStorage.getItem("bgs-red-letter") !== "false",
     currentBook: null,
     currentChapter: null,
     currentVotdIndex: 0,
@@ -546,6 +503,19 @@ function escapeHTML(value) {
         '"': "&quot;",
         "'": "&#039;"
     }[char]));
+}
+
+function populateVersionSelect() {
+    const select = $("version-select");
+    select.innerHTML = "";
+    BIBLE_VERSIONS.forEach(v => {
+        const option = document.createElement("option");
+        option.value = v.abbr;
+        option.textContent = `${v.name} (${v.abbr})`;
+        option.className = "bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100";
+        select.appendChild(option);
+    });
+    select.value = state.version;
 }
 
 function applyTheme(theme) {
@@ -663,15 +633,31 @@ function closePicker() {
     $("modal-picker").classList.add("hidden");
 }
 
+/*
+ * Fetches a passage and confirms the API really returned the translation we asked for.
+ * bible-api.com silently falls back to WEB for unknown codes, which would otherwise
+ * show the wrong text under the wrong label.
+ */
+async function fetchPassage(query, apiVersion) {
+    const res = await fetch(`https://bible-api.com/${encodeURIComponent(query)}?translation=${apiVersion}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+
+    if (data.translation_id && data.translation_id.toLowerCase() !== apiVersion.toLowerCase()) {
+        throw new Error(`Requested ${apiVersion} but received ${data.translation_id}`);
+    }
+    return data;
+}
+
 async function fetchChapterText(bookName, chapter) {
     try {
-        const apiVersion = versionMap[state.version] || 'web';
+        const apiVersion = getVersionInfo(state.version).api;
         const singleChapterRanges = { "Obadiah": "1:1-21", "Philemon": "1:1-25", "2 John": "1:1-13", "3 John": "1:1-14", "Jude": "1:1-25" };
         const query = singleChapterRanges[bookName] ? `${bookName} ${singleChapterRanges[bookName]}` : `${bookName} ${chapter}`;
-        const res = await fetch(`https://bible-api.com/${encodeURIComponent(query)}?translation=${apiVersion}`);
-        const data = await res.json();
+        const data = await fetchPassage(query, apiVersion);
         return data && data.verses ? data.verses : [];
     } catch (e) {
+        console.error("Chapter load failed:", e);
         return [];
     }
 }
@@ -692,15 +678,18 @@ async function loadChapter(book, chapter) {
     if (!verses.length) {
         $("chapter-content").innerHTML = `
             <div class="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-sm">
-                Unable to load scripture passage. Please check your network connection.
+                Unable to load this passage in ${escapeHTML(state.version)}. Please check your network connection or try another version.
             </div>`;
+        showTab("reader");
         return;
     }
 
+    const versionInfo = getVersionInfo(state.version);
     const header = document.createElement("div");
     header.className = "mb-4";
-    header.innerHTML = `<div class="text-xs font-bold text-brand-600 dark:text-brand-400 uppercase tracking-wider">${escapeHTML(book.name)} (${state.version})</div>
-                        <h1 class="font-scripture text-3xl font-bold">Chapter ${chapter}</h1>`;
+    header.innerHTML = `<div class="text-xs font-bold text-brand-600 dark:text-brand-400 uppercase tracking-wider">${escapeHTML(book.name)} (${escapeHTML(versionInfo.abbr)})</div>
+                        <h1 class="font-scripture text-3xl font-bold">Chapter ${chapter}</h1>
+                        <div class="text-xs text-slate-500 dark:text-slate-400 mt-1">${escapeHTML(versionInfo.name)}</div>`;
     $("chapter-content").appendChild(header);
 
     verses.forEach(v => {
@@ -717,7 +706,6 @@ async function loadChapter(book, chapter) {
         vNum.textContent = v.verse;
 
         const vText = document.createElement("span");
-        if (state.redLetter && v.jesus) vText.className = "red-letter";
         vText.textContent = v.text + " ";
 
         p.appendChild(vNum);
@@ -783,103 +771,6 @@ function renderSaved() {
     }
 }
 
-function analyzeVersesDirectly(verseArray, bookName, chapter) {
-    const fullText = verseArray.map(v => v.text).join(" ").trim();
-    const sortedVerseNumbers = verseArray.map(v => v.num).sort((a, b) => a - b);
-    const rangeLabel = sortedVerseNumbers.length === 1 
-        ? `${bookName} ${chapter}:${sortedVerseNumbers[0]}`
-        : `${bookName} ${chapter}:${sortedVerseNumbers[0]}-${sortedVerseNumbers[sortedVerseNumbers.length - 1]}`;
-
-    // Historical context mapping by book genre/testament
-    const bookInfo = BIBLE_BOOKS.find(b => b.name === bookName) || { testament: "NT" };
-    let historicalContext = "";
-
-    if (bookName === "Psalms") {
-        historicalContext = `Psalms represents ancient Israel's worship liturgy and personal prayers. Composed across generations under diverse settings—from royal courts to wilderness exile—this Psalm gives voice to honest devotion under Yahweh's covenant authority.`;
-    } else if (bookName === "Proverbs") {
-        historicalContext = `Proverbs reflects the ancient Near Eastern tradition of practical wisdom literature passed down within royal courts to instruct young leaders in disciplined, upright, and reverent living.`;
-    } else if (["Matthew", "Mark", "Luke", "John"].includes(bookName)) {
-        historicalContext = `Set in first-century Judea and Galilee under Roman occupational rule, ${bookName} records Jesus' life and ministry as he announced the arrival of God's Kingdom, confronting both religious elites and societal norms.`;
-    } else if (bookInfo.testament === "NT") {
-        historicalContext = `Written during the expansion of the early Church across the Greco-Roman world, this portion of ${bookName} addresses the lived challenges, theological foundational truths, and spiritual endurance of early Christian communities.`;
-    } else {
-        historicalContext = `Rooted in the history of ancient Israel, ${bookName} preserves the prophetic, narrative, and legal covenant tradition that shaped God's people prior to the New Testament era.`;
-    }
-
-    // Extract notable thematic terms from selection
-    const cleanWords = fullText.replace(/[^a-zA-Z\s]/g, "").split(/\s+/);
-    const stopWords = new Set(["the", "and", "for", "that", "this", "with", "from", "they", "them", "their", "have", "will", "would", "shall", "unto", "upon", "into", "also", "your", "yours", "been", "were", "when", "then", "there"]);
-    const keyTerms = cleanWords.filter(w => w.length > 3 && !stopWords.has(w.toLowerCase())).slice(0, 3);
-    const keywordDisplay = keyTerms.length > 0 ? keyTerms.map(k => `"${k}"`).join(", ") : "the specific terminology used here";
-
-    // Build Theological Insights
-    const theologicalInsights = `The phrasing in this passage emphasizes ${keywordDisplay}. Rather than passive rhetoric, the wording builds a clear theological foundation centering on God's active involvement, divine character, and human response.`;
-
-    // Build Life Application
-    const lifeApplication = `Meditation on ${rangeLabel} calls for active reliance on God's truth rather than self-directed effort. Let the core truth of this passage inform how you respond to uncertainty, ground your choices, and navigate daily interactions.`;
-
-    return `
-        <div class="space-y-5">
-            <div class="p-3.5 bg-brand-50 dark:bg-brand-950/40 rounded-2xl border border-brand-100 dark:border-brand-900/60 space-y-1">
-                <span class="text-xs font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400 block">${escapeHTML(rangeLabel)}</span>
-                <p class="font-scripture italic text-sm sm:text-base text-slate-800 dark:text-slate-200">"${escapeHTML(fullText)}"</p>
-            </div>
-
-            <div class="space-y-5 pt-1">
-                <div class="space-y-1.5">
-                    <div class="flex items-center space-x-1.5 text-xs font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400">
-                        <i data-lucide="landmark" class="w-4 h-4"></i>
-                        <span class="text-sm">Historical Context</span>
-                    </div>
-                    <p class="text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed">${escapeHTML(historicalContext)}</p>
-                </div>
-
-                <div class="border-t border-slate-100 dark:border-slate-800/80 pt-4 space-y-1.5">
-                    <div class="flex items-center space-x-1.5 text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                        <i data-lucide="scroll" class="w-4 h-4"></i>
-                        <span class="text-sm">Theological Insights</span>
-                    </div>
-                    <p class="text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed">${escapeHTML(theologicalInsights)}</p>
-                </div>
-
-                <div class="border-t border-slate-100 dark:border-slate-800/80 pt-4 space-y-1.5">
-                    <div class="flex items-center space-x-1.5 text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                        <i data-lucide="compass" class="w-4 h-4"></i>
-                        <span class="text-sm">Life Application</span>
-                    </div>
-                    <p class="text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed">${escapeHTML(lifeApplication)}</p>
-                </div>
-            </div>
-        </div>
-    `;
-}
-
-function showExplanation() {
-    const selectionCount = state.selectedVerses.size;
-
-    $("explanation-title").textContent =
-        state.currentBook && state.currentChapter
-            ? `${state.currentBook.name} ${state.currentChapter}`
-            : "Scripture Explanation";
-
-    if (selectionCount > 0 && state.currentBook && state.currentChapter) {
-        const verseArray = Array.from(state.selectedVerses.entries()).map(([num, text]) => ({ num, text }));
-        $("explanation-content").innerHTML = analyzeVersesDirectly(verseArray, state.currentBook.name, state.currentChapter);
-    } else {
-        $("explanation-content").innerHTML = `<p class="text-slate-500 text-base">Select one or more verses first in the reader view.</p>`;
-    }
-
-    if (window.lucide) {
-        lucide.createIcons();
-    }
-
-    $("modal-explanation").classList.remove("hidden");
-}
-
-function closeExplanation() {
-    $("modal-explanation").classList.add("hidden");
-}
-
 function setupEvents() {
     $("btn-toggle-settings").addEventListener("click", () => {
         $("settings-panel").classList.toggle("hidden");
@@ -909,11 +800,6 @@ function setupEvents() {
     $("btn-font-inc").addEventListener("click", () => {
         state.fontSize = Math.min(40, state.fontSize + 1);
         updateFontSize();
-    });
-
-    $("toggle-red-letter").addEventListener("change", event => {
-        state.redLetter = event.target.checked;
-        localStorage.setItem("bgs-red-letter", String(state.redLetter));
     });
 
     document.querySelectorAll(".nav-tab").forEach(btn => {
@@ -989,14 +875,6 @@ function setupEvents() {
         });
     });
 
-    $("dock-act-sparkle").addEventListener("click", showExplanation);
-
-    $("btn-close-explanation").addEventListener("click", closeExplanation);
-
-    $("modal-explanation").addEventListener("click", event => {
-        if (event.target === $("modal-explanation")) closeExplanation();
-    });
-
     $("btn-prev-chap").addEventListener("click", () => {
         if (!state.currentBook || !state.currentChapter) return;
         if (state.currentChapter > 1) {
@@ -1041,7 +919,7 @@ function setupEvents() {
     $("btn-refresh-votd").addEventListener("click", getNextNonRepeatingVotd);
 }
 
-// 365 CURATED DAILY SCRIPTURES WITH CLEAN, NON-REPEATING VERSE EXPLANATIONS
+// Curated featured verses with short study notes (add more entries any time)
 const detailedVerses = [
     { ref: "John 3:16", history: "Jesus speaks to Nicodemus, a Pharisee, explaining spiritual rebirth.", theology: "Unconditional agape love offered universally through faith in Christ.", application: "Anchor your security in God's initiative-taking love rather than self-striving." },
     { ref: "Psalms 23:1", history: "David reflects on his shepherd youth to declare Yahweh's covenant care.", theology: "Yahweh-Rohi provides total physical and spiritual contentment.", application: "Rest in knowing God directly assumes responsibility for your ultimate security." },
@@ -1075,45 +953,44 @@ const detailedVerses = [
     { ref: "Romans 15:13", history: "Paul's benediction of hope for Jewish and Gentile unity in Rome.", theology: "The Holy Spirit fills believers with joy, peace, and overflowing hope.", application: "Allow the Holy Spirit to renew your hope during discouraging seasons." }
 ];
 
-function getVotdEntryForIndex(index) {
-    const baseEntry = detailedVerses[index % detailedVerses.length];
-    return {
-        ref: baseEntry.ref,
-        history: baseEntry.history,
-        theology: baseEntry.theology,
-        application: baseEntry.application
-    };
+const VOTD_HISTORY_KEY = "bgs-votd-history-v2";
+
+function getVotdHistory() {
+    try {
+        return JSON.parse(localStorage.getItem(VOTD_HISTORY_KEY) || "[]");
+    } catch (_) {
+        return [];
+    }
 }
 
 function getNextNonRepeatingVotd() {
-    let history = JSON.parse(localStorage.getItem("bgs-votd-history") || "[]");
-    
-    // Reset rotation if all 365 entries have been viewed
-    if (history.length >= 365) {
-        history = [];
+    const total = detailedVerses.length;
+    let history = getVotdHistory();
+
+    // Start a fresh rotation once every verse has been shown
+    if (history.length >= total) {
+        history = [history[history.length - 1]];
     }
 
-    let nextIndex;
-    let attempts = 0;
-    
-    do {
-        nextIndex = Math.floor(Math.random() * 365);
-        attempts++;
-    } while (history.includes(nextIndex) && attempts < 1000);
+    const remaining = [];
+    for (let i = 0; i < total; i++) {
+        if (!history.includes(i)) remaining.push(i);
+    }
 
+    const nextIndex = remaining[Math.floor(Math.random() * remaining.length)];
     history.push(nextIndex);
-    localStorage.setItem("bgs-votd-history", JSON.stringify(history));
+    localStorage.setItem(VOTD_HISTORY_KEY, JSON.stringify(history));
 
     loadVerseOfDay(nextIndex);
 }
 
 function getInitialIndex() {
-    const history = JSON.parse(localStorage.getItem("bgs-votd-history") || "[]");
+    const history = getVotdHistory();
     if (history.length > 0) {
         return history[history.length - 1];
     }
-    const randomIndex = Math.floor(Math.random() * 365);
-    localStorage.setItem("bgs-votd-history", JSON.stringify([randomIndex]));
+    const randomIndex = Math.floor(Math.random() * detailedVerses.length);
+    localStorage.setItem(VOTD_HISTORY_KEY, JSON.stringify([randomIndex]));
     return randomIndex;
 }
 
@@ -1123,10 +1000,11 @@ async function loadVerseOfDay(index = null) {
     }
 
     state.currentVotdIndex = index;
-    const selected = getVotdEntryForIndex(index);
+    const selected = detailedVerses[index % detailedVerses.length];
 
     $("votd-ref").textContent = selected.ref;
     $("votd-version-badge").textContent = state.version;
+    $("votd-text").textContent = "Loading scripture...";
 
     $("votd-explanation").innerHTML = `
         <div class="space-y-5">
@@ -1159,21 +1037,22 @@ async function loadVerseOfDay(index = null) {
     if (window.lucide) lucide.createIcons();
 
     try {
-        const apiVersion = versionMap[state.version] || 'web';
-        const res = await fetch(`https://bible-api.com/${encodeURIComponent(selected.ref)}?translation=${apiVersion}`);
-        const data = await res.json();
+        const apiVersion = getVersionInfo(state.version).api;
+        const data = await fetchPassage(selected.ref, apiVersion);
         if (data && data.text) {
             $("votd-text").textContent = `"${data.text.trim()}"`;
+        } else {
+            throw new Error("No text returned");
         }
     } catch (e) {
-        $("votd-text").textContent = `"For God so loved the world..."`;
+        console.error("Verse of the day failed:", e);
+        $("votd-text").textContent = `Unable to load this verse in ${state.version}. Check your connection or try another version.`;
     }
 }
 
 function init() {
-    $("version-select").value = state.version;
+    populateVersionSelect();
     $("version-selected-abbr").textContent = state.version;
-    $("toggle-red-letter").checked = state.redLetter;
 
     updateFontSize();
     applyTheme(state.theme);
