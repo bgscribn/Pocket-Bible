@@ -10,7 +10,7 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="theme-color" content="#4f46e5">
+    <meta name="theme-color" content="#14213d">
 
     <link rel="icon" type="image/png" sizes="512x512" href="icon.png?v=2">
     <link rel="icon" type="image/png" sizes="192x192" href="icon.png?v=2">
@@ -28,7 +28,7 @@
                 display: "standalone",
                 orientation: "portrait",
                 background_color: "#ffffff",
-                theme_color: "#4f46e5",
+                theme_color: "#14213d",
                 icons: [
                     {
                         src: new URL("icon.png?v=2", basePath).href,
@@ -56,7 +56,7 @@
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;500;600&family=Cormorant+Garamond:wght@500;600;700&display=swap" rel="stylesheet">
 
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -66,16 +66,17 @@
                 extend: {
                     fontFamily: {
                         sans: ["Plus Jakarta Sans", "sans-serif"],
-                        serif: ["Newsreader", "serif"]
+                        serif: ["Newsreader", "serif"],
+                        display: ["Cormorant Garamond", "Newsreader", "serif"]
                     },
                     colors: {
                         brand: {
-                            50: "#eef2ff",
-                            100: "#e0e7ff",
-                            500: "#6366f1",
-                            600: "#4f46e5",
-                            700: "#4338ca",
-                            900: "#312e81"
+                            50: "#f6efdf", 100: "#ece0c2", 400: "#e0bd6e", 500: "#c79a3b",
+                            600: "#1f3a5f", 700: "#172c49", 900: "#0e1b2e"
+                        },
+                        slate: {
+                            50: "#faf7f0", 100: "#f2ede1", 200: "#e4dccb", 300: "#d0c5ae", 400: "#a89d86",
+                            500: "#7d745f", 600: "#5c5444", 700: "#403a2e", 800: "#2a261f", 900: "#1c1915", 950: "#121009"
                         },
                         accent: {
                             500: "#10b981",
@@ -98,11 +99,11 @@
     <style>
         html {
             height: 100%;
-            background-color: #f8fafc;
+            background-color: #faf7f0;
         }
 
         html.dark {
-            background-color: #020617;
+            background-color: #121009;
         }
 
         /* Pinned to all four screen edges so iOS standalone mode has no gap at the bottom */
@@ -284,6 +285,28 @@
         .page-out-prev { animation: pageOutPrev .2s ease-in forwards; }
         .page-in-prev  { animation: pageInPrev .36s ease-out forwards; }
 
+        .font-display { font-family: "Cormorant Garamond", "Newsreader", serif; }
+
+        #header { border-bottom-color: rgba(199, 154, 59, .35); }
+        #bottom-nav { border-top-color: rgba(199, 154, 59, .35); box-shadow: 0 -10px 28px rgba(20, 33, 61, .07); border-radius: 28px 28px 0 0; }
+        .nav-tab span { letter-spacing: .05em; }
+        #votd-study-card h3, #modal-picker h3 { font-family: "Cormorant Garamond", serif; font-size: 1.5rem; font-weight: 600; }
+        #votd-study-card { border-left: 4px solid #c79a3b; }
+
+        .hero-card::after {
+            content: "\201C";
+            position: absolute;
+            top: -.12em;
+            right: .12em;
+            font-family: "Cormorant Garamond", serif;
+            font-size: 9rem;
+            line-height: 1;
+            color: rgba(224, 189, 110, .2);
+            z-index: -1;
+            pointer-events: none;
+        }
+        .hero-card #votd-text { font-size: 1.65rem; line-height: 1.5; }
+
         .page-flip-container {
             perspective: 1200px;
             transform-style: preserve-3d;
@@ -299,7 +322,7 @@
     <header id="header" class="relative z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-slate-200 dark:border-slate-800 transition-colors header-safe">
         <div class="flex items-center justify-between pb-3 pt-1">
             <div class="flex items-center space-x-2">
-                <span id="header-app-title" class="text-base font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+                <span id="header-app-title" class="font-display text-2xl font-semibold text-slate-900 dark:text-slate-100 tracking-tight">
                     BGS Pocket Scripture
                 </span>
             </div>
@@ -362,6 +385,10 @@
     <div id="view-overlay" class="flex-1 overflow-y-auto p-4 pb-32 smooth-scroll bg-slate-50 dark:bg-slate-950 z-20">
 
         <div id="tab-content-home" class="tab-view space-y-5">
+            <div class="px-1 pt-1">
+                <p id="home-greeting" class="font-display text-4xl font-semibold leading-tight">Welcome</p>
+                <p id="home-subdate" class="text-[11px] font-bold uppercase tracking-[0.18em] text-brand-500 mt-1"></p>
+            </div>
             <div class="hero-card isolate relative overflow-hidden rounded-3xl bg-gradient-to-br from-brand-700 via-brand-600 to-brand-900 p-6 text-white shadow-xl border border-brand-500/30 space-y-4">
                 <div class="absolute -right-4 -bottom-4 w-32 h-32 bg-white/10 rounded-full blur-xl pointer-events-none"></div>
 
@@ -401,6 +428,17 @@
                     </div>
                 </div>
             </div>
+
+            <button id="continue-card" class="hidden w-full text-left card-surface rounded-3xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-4 flex items-center gap-4 shadow-sm active:scale-[.99] transition">
+                <div class="w-11 h-11 rounded-2xl bg-brand-600 text-brand-100 flex items-center justify-center shrink-0">
+                    <i data-lucide="book-open" class="w-5 h-5"></i>
+                </div>
+                <div class="flex-1 min-w-0">
+                    <div class="text-[11px] font-bold uppercase tracking-[0.18em] text-brand-500">Continue reading</div>
+                    <div id="continue-label" class="font-display text-2xl font-semibold truncate"></div>
+                </div>
+                <i data-lucide="chevron-right" class="w-5 h-5 text-slate-400"></i>
+            </button>
 
             <!-- STUDY CARD FOR THE FEATURED VERSE -->
             <div id="votd-study-card" class="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-md space-y-5">
@@ -481,7 +519,7 @@
                     <i data-lucide="bookmark-plus" class="w-4 h-4"></i>
                     <span>Bookmark</span>
                 </button>
-                <button id="dock-act-speak" class="w-full py-2.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl shadow-md flex items-center justify-center space-x-2 text-xs font-bold" title="Read Selected Verses Out Loud">
+                <button id="dock-act-speak" class="w-full py-2.5 px-3 bg-slate-700 hover:bg-slate-600 text-white rounded-xl shadow-md flex items-center justify-center space-x-2 text-xs font-bold" title="Read Selected Verses Out Loud">
                     <i data-lucide="volume-2" class="w-4 h-4"></i>
                     <span id="speak-btn-label">Read Aloud</span>
                 </button>
@@ -727,6 +765,7 @@ function showTab(tab) {
         $("floating-chap-nav").classList.add("hidden");
 
         if (tab === "home") {
+            updateHome();
             $("tab-content-home").classList.remove("hidden");
             $("tab-content-saved").classList.add("hidden");
             $("bottom-picker-dock").classList.add("hidden");
@@ -862,10 +901,11 @@ async function loadChapter(book, chapter) {
     const header = document.createElement("div");
     header.className = "mb-6 pt-2 text-center";
     header.innerHTML = `<div class="text-xs font-bold text-brand-600 dark:text-brand-400 uppercase tracking-[0.25em]">${escapeHTML(book.name)}</div>
-                        <h1 class="font-scripture text-6xl font-semibold mt-2 leading-none">${chapter}</h1>
+                        <h1 class="font-display text-7xl font-semibold mt-1 leading-none text-brand-600 dark:text-brand-400">${chapter}</h1>
                         <div class="mx-auto mt-4 h-px w-16 bg-brand-500/40"></div>
                         <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-3 tracking-wide">${escapeHTML(versionInfo.name)} (${escapeHTML(versionInfo.abbr)})</div>`;
     $("chapter-content").appendChild(header);
+    localStorage.setItem("bgs-last-read", JSON.stringify({ book: book.name, chapter }));
 
     verses.forEach(v => {
         const key = `${book.name}_${chapter}_${v.verse}`;
@@ -878,7 +918,7 @@ async function loadChapter(book, chapter) {
         p.style.fontSize = `${state.fontSize}px`;
 
         const vNum = document.createElement("span");
-        vNum.className = "font-sans text-[12px] font-bold text-brand-600 dark:text-brand-400 mr-2 select-none align-super";
+        vNum.className = "font-sans text-[12px] font-bold text-brand-500 mr-2 select-none align-super";
         vNum.textContent = v.verse;
 
         const vText = document.createElement("span");
@@ -891,10 +931,10 @@ async function loadChapter(book, chapter) {
             triggerHaptic();
             if (state.selectedVerses.has(v.verse)) {
                 state.selectedVerses.delete(v.verse);
-                p.classList.remove("ring-2", "ring-brand-600", "bg-indigo-50", "dark:bg-indigo-950/60");
+                p.classList.remove("ring-2", "ring-brand-600", "bg-brand-50", "dark:bg-brand-900/40");
             } else {
                 state.selectedVerses.set(v.verse, v.text);
-                p.classList.add("ring-2", "ring-brand-600", "bg-indigo-50", "dark:bg-indigo-950/60");
+                p.classList.add("ring-2", "ring-brand-600", "bg-brand-50", "dark:bg-brand-900/40");
             }
             updateSelectionDock();
         });
@@ -937,7 +977,7 @@ function updateReadProgress() {
 function clearVerseSelection() {
     state.selectedVerses.clear();
     document.querySelectorAll(".verse-item").forEach(el => {
-        el.classList.remove("ring-2", "ring-brand-600", "bg-indigo-50", "dark:bg-indigo-950/60");
+        el.classList.remove("ring-2", "ring-brand-600", "bg-brand-50", "dark:bg-brand-900/40");
     });
     updateSelectionDock();
 }
@@ -1051,9 +1091,9 @@ async function shareVerseImage() {
     const ctx = canvas.getContext("2d");
 
     const bg = ctx.createLinearGradient(0, 0, W, H);
-    bg.addColorStop(0, "#4338ca");
-    bg.addColorStop(0.55, "#4f46e5");
-    bg.addColorStop(1, "#312e81");
+    bg.addColorStop(0, "#1f3a5f");
+    bg.addColorStop(0.55, "#172c49");
+    bg.addColorStop(1, "#0e1b2e");
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
@@ -1097,7 +1137,7 @@ async function shareVerseImage() {
     ctx.fillStyle = "#ffffff";
     lines.forEach((line, i) => ctx.fillText(line, W / 2, startY + i * lineHeight));
 
-    ctx.fillStyle = "#fcd34d";
+    ctx.fillStyle = "#e0bd6e";
     ctx.font = "700 52px 'Plus Jakarta Sans', sans-serif";
     ctx.fillText(ref, W / 2, 1110);
 
@@ -1191,6 +1231,23 @@ async function turnPage(direction) {
     }
 }
 
+function updateHome() {
+    const now = new Date();
+    const hour = now.getHours();
+    $("home-greeting").textContent = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+    $("home-subdate").textContent = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+
+    let last = null;
+    try { last = JSON.parse(localStorage.getItem("bgs-last-read") || "null"); } catch (_) {}
+    const card = $("continue-card");
+    if (last && BIBLE_BOOKS.some(b => b.name === last.book)) {
+        $("continue-label").textContent = `${last.book} ${last.chapter}`;
+        card.classList.remove("hidden");
+    } else {
+        card.classList.add("hidden");
+    }
+}
+
 function setupEvents() {
     $("btn-toggle-settings").addEventListener("click", () => {
         $("settings-panel").classList.toggle("hidden");
@@ -1252,7 +1309,7 @@ function setupEvents() {
     $("btn-clear-selection").addEventListener("click", () => {
         state.selectedVerses.clear();
         document.querySelectorAll(".verse-item").forEach(el => {
-            el.classList.remove("ring-2", "ring-brand-600", "bg-indigo-50", "dark:bg-indigo-950/60");
+            el.classList.remove("ring-2", "ring-brand-600", "bg-brand-50", "dark:bg-brand-900/40");
         });
         updateSelectionDock();
     });
@@ -1284,7 +1341,7 @@ function setupEvents() {
                 }
 
                 if (el) {
-                    el.classList.remove("ring-2", "ring-brand-600", "bg-indigo-50", "dark:bg-indigo-950/60");
+                    el.classList.remove("ring-2", "ring-brand-600", "bg-brand-50", "dark:bg-brand-900/40");
                 }
             });
 
@@ -1319,6 +1376,14 @@ function setupEvents() {
     $("btn-votd-today").addEventListener("click", () => { state.votdOffset = 0; loadVerseOfDay(); });
 
     $("btn-share-votd").addEventListener("click", shareVerseImage);
+
+    $("continue-card").addEventListener("click", () => {
+        try {
+            const last = JSON.parse(localStorage.getItem("bgs-last-read"));
+            const book = BIBLE_BOOKS.find(b => b.name === last.book);
+            if (book) loadChapter(book, last.chapter);
+        } catch (_) {}
+    });
 
     $("reader-container").addEventListener("scroll", updateReadProgress, { passive: true });
 
