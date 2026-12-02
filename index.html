@@ -252,6 +252,38 @@
             pointer-events: none;
         }
 
+        /* Page-turn animation for the chapter arrows */
+        #chapter-content {
+            transform-origin: left center;
+            backface-visibility: hidden;
+            -webkit-backface-visibility: hidden;
+        }
+
+        @keyframes pageOutNext {
+            from { transform: rotateY(0deg); opacity: 1; filter: brightness(1); }
+            to   { transform: rotateY(-85deg); opacity: 0; filter: brightness(.82); }
+        }
+
+        @keyframes pageInNext {
+            from { transform: scale(.985); opacity: 0; }
+            to   { transform: scale(1); opacity: 1; }
+        }
+
+        @keyframes pageOutPrev {
+            from { transform: scale(1); opacity: 1; }
+            to   { transform: scale(.985); opacity: 0; }
+        }
+
+        @keyframes pageInPrev {
+            from { transform: rotateY(-85deg); opacity: 0; filter: brightness(.82); }
+            to   { transform: rotateY(0deg); opacity: 1; filter: brightness(1); }
+        }
+
+        .page-out-next { animation: pageOutNext .3s ease-in forwards; }
+        .page-in-next  { animation: pageInNext .34s ease-out forwards; }
+        .page-out-prev { animation: pageOutPrev .2s ease-in forwards; }
+        .page-in-prev  { animation: pageInPrev .36s ease-out forwards; }
+
         .page-flip-container {
             perspective: 1200px;
             transform-style: preserve-3d;
@@ -1103,6 +1135,62 @@ async function shareVerseImage() {
     }, "image/png");
 }
 
+function getAdjacentChapter(direction) {
+    if (!state.currentBook || !state.currentChapter) return null;
+    const index = BIBLE_BOOKS.findIndex(b => b.name === state.currentBook.name);
+
+    if (direction === "next") {
+        if (state.currentChapter < state.currentBook.chapters) {
+            return { book: state.currentBook, chapter: state.currentChapter + 1 };
+        }
+        if (index < BIBLE_BOOKS.length - 1) {
+            return { book: BIBLE_BOOKS[index + 1], chapter: 1 };
+        }
+    } else {
+        if (state.currentChapter > 1) {
+            return { book: state.currentBook, chapter: state.currentChapter - 1 };
+        }
+        if (index > 0) {
+            const prevBook = BIBLE_BOOKS[index - 1];
+            return { book: prevBook, chapter: prevBook.chapters };
+        }
+    }
+    return null;
+}
+
+const PAGE_CLASSES = ["page-out-next", "page-in-next", "page-out-prev", "page-in-prev"];
+
+async function turnPage(direction) {
+    const target = getAdjacentChapter(direction);
+    if (!target || state.turningPage) return;
+
+    triggerHaptic();
+
+    const content = $("chapter-content");
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (reduceMotion || !content.children.length) {
+        loadChapter(target.book, target.chapter);
+        return;
+    }
+
+    state.turningPage = true;
+    try {
+        content.classList.remove(...PAGE_CLASSES);
+        content.classList.add(direction === "next" ? "page-out-next" : "page-out-prev");
+        await new Promise(resolve => setTimeout(resolve, direction === "next" ? 300 : 200));
+
+        await loadChapter(target.book, target.chapter);
+
+        content.classList.remove(...PAGE_CLASSES);
+        void content.offsetWidth;
+        content.classList.add(direction === "next" ? "page-in-next" : "page-in-prev");
+        setTimeout(() => content.classList.remove(...PAGE_CLASSES), 420);
+    } finally {
+        state.turningPage = false;
+    }
+}
+
 function setupEvents() {
     $("btn-toggle-settings").addEventListener("click", () => {
         $("settings-panel").classList.toggle("hidden");
@@ -1208,31 +1296,8 @@ function setupEvents() {
         });
     });
 
-    $("btn-prev-chap").addEventListener("click", () => {
-        if (!state.currentBook || !state.currentChapter) return;
-        if (state.currentChapter > 1) {
-            loadChapter(state.currentBook, state.currentChapter - 1);
-        } else {
-            const currentIndex = BIBLE_BOOKS.findIndex(b => b.name === state.currentBook.name);
-            if (currentIndex > 0) {
-                const prevBook = BIBLE_BOOKS[currentIndex - 1];
-                loadChapter(prevBook, prevBook.chapters);
-            }
-        }
-    });
-
-    $("btn-next-chap").addEventListener("click", () => {
-        if (!state.currentBook || !state.currentChapter) return;
-        if (state.currentChapter < state.currentBook.chapters) {
-            loadChapter(state.currentBook, state.currentChapter + 1);
-        } else {
-            const currentIndex = BIBLE_BOOKS.findIndex(b => b.name === state.currentBook.name);
-            if (currentIndex < BIBLE_BOOKS.length - 1) {
-                const nextBook = BIBLE_BOOKS[currentIndex + 1];
-                loadChapter(nextBook, 1);
-            }
-        }
-    });
+    $("btn-prev-chap").addEventListener("click", () => turnPage("prev"));
+    $("btn-next-chap").addEventListener("click", () => turnPage("next"));
 
     $("dock-act-speak").addEventListener("click", () => {
         if (!("speechSynthesis" in window)) {
