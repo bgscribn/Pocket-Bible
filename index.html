@@ -269,12 +269,20 @@
                 <div class="flex justify-between items-center">
                     <span class="px-3.5 py-1 bg-white/15 backdrop-blur-md rounded-full text-xs font-bold uppercase tracking-wider text-brand-100 border border-white/10 flex items-center space-x-1.5">
                         <i data-lucide="sparkles" class="w-3.5 h-3.5 text-amber-300"></i>
-                        <span>Featured Scripture</span>
+                        <span id="votd-date">Featured Scripture</span>
                     </span>
 
-                    <button id="btn-refresh-votd" class="p-2 bg-white/10 hover:bg-white/20 text-white rounded-xl transition active:scale-95" title="Get New Non-Repeating Verse">
-                        <i data-lucide="refresh-cw" class="w-4 h-4"></i>
-                    </button>
+                    <div class="flex items-center space-x-1.5">
+                        <button id="btn-votd-prev" class="p-2 bg-white/10 hover:bg-white/20 text-white rounded-xl transition active:scale-95" title="Previous day">
+                            <i data-lucide="chevron-left" class="w-4 h-4"></i>
+                        </button>
+                        <button id="btn-votd-today" class="p-2 bg-white/10 hover:bg-white/20 text-white rounded-xl transition active:scale-95" title="Back to today">
+                            <i data-lucide="calendar-check" class="w-4 h-4"></i>
+                        </button>
+                        <button id="btn-votd-next" class="p-2 bg-white/10 hover:bg-white/20 text-white rounded-xl transition active:scale-95" title="Next day">
+                            <i data-lucide="chevron-right" class="w-4 h-4"></i>
+                        </button>
+                    </div>
                 </div>
 
                 <div class="space-y-2 pt-1">
@@ -289,7 +297,7 @@
             </div>
 
             <!-- STUDY CARD FOR THE FEATURED VERSE -->
-            <div class="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-md space-y-5">
+            <div id="votd-study-card" class="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-md space-y-5">
                 <div class="flex items-center space-x-2 border-b border-slate-100 dark:border-slate-800 pb-3">
                     <div class="p-2 rounded-xl bg-brand-50 dark:bg-brand-900/40 text-brand-600 dark:text-brand-400">
                         <i data-lucide="book-open-check" class="w-5 h-5"></i>
@@ -461,19 +469,57 @@ const BIBLE_VERSIONS = [
     { abbr: "KJV",    name: "King James Version",                  api: "kjv" },
     { abbr: "ASV",    name: "American Standard Version (1901)",    api: "asv" },
     { abbr: "DARBY",  name: "Darby Bible",                         api: "darby" },
-    { abbr: "DRA",    name: "Douay-Rheims 1899 American Edition",  api: "dra" },
     { abbr: "BBE",    name: "Bible in Basic English",              api: "bbe" }
 ];
 
 const DEFAULT_VERSION = "BSB";
 
-function getVersionInfo(abbr) {
-    return BIBLE_VERSIONS.find(v => v.abbr === abbr) || BIBLE_VERSIONS.find(v => v.abbr === DEFAULT_VERSION);
+function getUnsupportedVersions() {
+    try {
+        return JSON.parse(localStorage.getItem("bgs-unsupported-versions") || "[]");
+    } catch (_) {
+        return [];
+    }
 }
 
-// If an older saved choice (CSB, NIV, ESV...) is no longer offered, fall back safely
+function getAvailableVersions() {
+    const bad = getUnsupportedVersions();
+    const list = BIBLE_VERSIONS.filter(v => !bad.includes(v.abbr));
+    return list.length ? list : BIBLE_VERSIONS;
+}
+
+function getVersionInfo(abbr) {
+    const list = getAvailableVersions();
+    return list.find(v => v.abbr === abbr) || list.find(v => v.abbr === DEFAULT_VERSION) || list[0];
+}
+
+// Hides a version that the API turned out not to serve. Returns true if a retry makes sense.
+function dropUnsupportedVersion(abbr) {
+    const bad = getUnsupportedVersions();
+    if (!bad.includes(abbr)) bad.push(abbr);
+
+    if (bad.length >= BIBLE_VERSIONS.length) {
+        // Every version failed, so the problem is the API, not the versions
+        localStorage.removeItem("bgs-unsupported-versions");
+        return false;
+    }
+
+    localStorage.setItem("bgs-unsupported-versions", JSON.stringify(bad));
+
+    if (state.version === abbr) {
+        state.version = getVersionInfo(DEFAULT_VERSION).abbr;
+        localStorage.setItem("bgs-version", state.version);
+        $("version-selected-abbr").textContent = state.version;
+    }
+    populateVersionSelect();
+    return true;
+}
+
+// If an older saved choice is no longer offered, fall back safely
 const storedVersion = localStorage.getItem("bgs-version");
-const initialVersion = BIBLE_VERSIONS.some(v => v.abbr === storedVersion) ? storedVersion : DEFAULT_VERSION;
+const initialVersion = getAvailableVersions().some(v => v.abbr === storedVersion)
+    ? storedVersion
+    : getVersionInfo(DEFAULT_VERSION).abbr;
 
 const state = {
     version: initialVersion,
@@ -481,7 +527,7 @@ const state = {
     fontSize: Number(localStorage.getItem("bgs-font-size") || 22),
     currentBook: null,
     currentChapter: null,
-    currentVotdIndex: 0,
+    votdOffset: 0,
     selectedVerses: new Map(),
     selectedHighlights: JSON.parse(localStorage.getItem("bgs-highlights") || "{}"),
     bookmarks: JSON.parse(localStorage.getItem("bgs-bookmarks") || "[]")
@@ -508,7 +554,7 @@ function escapeHTML(value) {
 function populateVersionSelect() {
     const select = $("version-select");
     select.innerHTML = "";
-    BIBLE_VERSIONS.forEach(v => {
+    getAvailableVersions().forEach(v => {
         const option = document.createElement("option");
         option.value = v.abbr;
         option.textContent = `${v.name} (${v.abbr})`;
@@ -644,7 +690,9 @@ async function fetchPassage(query, apiVersion) {
     const data = await res.json();
 
     if (data.translation_id && data.translation_id.toLowerCase() !== apiVersion.toLowerCase()) {
-        throw new Error(`Requested ${apiVersion} but received ${data.translation_id}`);
+        const err = new Error(`Requested ${apiVersion} but received ${data.translation_id}`);
+        err.name = "UnsupportedVersionError";
+        throw err;
     }
     return data;
 }
@@ -658,6 +706,9 @@ async function fetchChapterText(bookName, chapter) {
         return data && data.verses ? data.verses : [];
     } catch (e) {
         console.error("Chapter load failed:", e);
+        if (e.name === "UnsupportedVersionError" && dropUnsupportedVersion(state.version)) {
+            return fetchChapterText(bookName, chapter);
+        }
         return [];
     }
 }
@@ -785,7 +836,7 @@ function setupEvents() {
             loadChapter(state.currentBook, state.currentChapter);
         }
 
-        loadVerseOfDay(state.currentVotdIndex);
+        loadVerseOfDay();
     });
 
     document.querySelectorAll(".btn-theme").forEach(btn => {
@@ -916,136 +967,1963 @@ function setupEvents() {
         speechSynthesis.speak(utterance);
     });
 
-    $("btn-refresh-votd").addEventListener("click", getNextNonRepeatingVotd);
+    $("btn-votd-prev").addEventListener("click", () => { state.votdOffset -= 1; loadVerseOfDay(); });
+    $("btn-votd-next").addEventListener("click", () => { state.votdOffset += 1; loadVerseOfDay(); });
+    $("btn-votd-today").addEventListener("click", () => { state.votdOffset = 0; loadVerseOfDay(); });
+
+    // If the app stays open past midnight, roll over to the new day's verse
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && state.votdOffset === 0 && state.votdLoadedDay !== todayKey()) {
+            loadVerseOfDay();
+        }
+    });
 }
 
-// Curated featured verses with short study notes (add more entries any time)
-const detailedVerses = [
-    { ref: "John 3:16", history: "Jesus speaks to Nicodemus, a Pharisee, explaining spiritual rebirth.", theology: "Unconditional agape love offered universally through faith in Christ.", application: "Anchor your security in God's initiative-taking love rather than self-striving." },
-    { ref: "Psalms 23:1", history: "David reflects on his shepherd youth to declare Yahweh's covenant care.", theology: "Yahweh-Rohi provides total physical and spiritual contentment.", application: "Rest in knowing God directly assumes responsibility for your ultimate security." },
-    { ref: "Philippians 4:13", history: "Paul writes from Roman imprisonment regarding contentment in all states.", theology: "Christ infuses supernatural stamina (endynamoō) through hardship.", application: "Rely on Christ's inner strength rather than your external circumstances." },
-    { ref: "Proverbs 3:5", history: "Wisdom literature instructing young leaders to trust divine guidance.", theology: "True wisdom requires surrendering finite human understanding to divine sovereignty.", application: "Submit your logical plans to God when circumstances don't make sense." },
-    { ref: "Romans 8:28", history: "Paul encourages believers facing Roman persecution regarding divine purpose.", theology: "God actively orchestrates all events (synenergei) for spiritual good.", application: "Trust that no trial in your life is wasted or beyond God's redemption." },
-    { ref: "Isaiah 40:31", history: "Prophetic comfort to Judean exiles awaiting restoration from Babylon.", theology: "Waiting on Yahweh renews vital spiritual energy and perspective.", application: "Patience in God's timing builds resilient endurance." },
-    { ref: "Jeremiah 29:11", history: "Written to exiles in Babylon reminding them of God's long-term covenant commitment.", theology: "God's sovereignty promises ultimate restoration beyond immediate suffering.", application: "Hope in God's future even when present situations feel delayed." },
-    { ref: "Matthew 6:33", history: "Sermon on the Mount teaching on freedom from anxiety.", theology: "Seeking God's Kingdom reorganizes priority and guarantees provision.", application: "Focus on God's righteousness today and release tomorrow's worries." },
-    { ref: "Joshua 1:9", history: "God commissioning Joshua to lead Israel into Canaan following Moses' death.", theology: "Divine presence is the ground for courage and freedom from fear.", application: "Step boldly into new responsibilities knowing God accompanies you." },
-    { ref: "Psalms 46:10", history: "A song of the Sons of Korah amid national turmoil and warfare.", theology: "Ceasing human striving ('be still') acknowledges Yahweh's supreme exaltation.", application: "Pause frantic activity to recognize God's sovereign control." },
-    { ref: "Galatians 5:22", history: "Paul contrasting legalism with life led by the Holy Spirit.", theology: "Spiritual fruit is the natural outgrowth of divine presence in the heart.", application: "Cultivate character through daily yields to the Holy Spirit." },
-    { ref: "Ephesians 2:8", history: "Paul explaining salvation to Gentile believers in Ephesus.", theology: "Salvation is entirely an unearned gift of grace through faith.", application: "Eliminate pride by grounding your standing before God in pure grace." },
-    { ref: "Hebrews 11:1", history: "Exhortation to Jewish Christians facing pressure to revert to old rituals.", theology: "Faith provides spiritual reality and conviction to things unseen.", application: "Act on God's promises even before physical evidence appears." },
-    { ref: "2 Timothy 1:7", history: "Paul encouraging young Pastor Timothy facing leadership anxiety.", theology: "God bestows a spirit of power, active love, and self-discipline.", application: "Replace fear with intentional love and disciplined self-control." },
-    { ref: "1 Corinthians 13:4", history: "Paul correcting divisions in Corinth by defining true spiritual love.", theology: "Agape love is patient, kind, and inherently selfless.", application: "Measure spiritual maturity by your patience and kindness toward others." },
-    { ref: "James 1:2", history: "James addressing scattered believers enduring diverse trials.", theology: "Trials test faith to produce spiritual perseverance and maturity.", application: "View difficult circumstances as opportunities for character growth." },
-    { ref: "1 Peter 5:7", history: "Peter encouraging suffering Christians across Asia Minor.", theology: "Casting care on God reflects humble recognition of His affectionate oversight.", application: "Consciously hand over your anxieties to God in prayer." },
-    { ref: "Psalms 119:105", history: "Exaltation of Yahweh's law as light for daily navigation.", theology: "God's word provides practical step-by-step guidance for living.", application: "Consult scripture to clarify your path in complex decisions." },
-    { ref: "Romans 12:2", history: "Paul calling Roman Christians to living sacrifice and mental renewal.", theology: "Mind transformation breaks conformity to worldly patterns.", application: "Filter culture through God's word to renew your thinking." },
-    { ref: "Micah 6:8", history: "Prophetic rebuke of empty ritual in 8th-century Judah.", theology: "True religion manifests in justice, lovingkindness, and humility.", application: "Prioritize personal integrity and humble service above mere outward routine." },
-    { ref: "Matthew 11:28", history: "Jesus offering rest to those burdened by legalistic religious traditions.", theology: "Christ provides soul rest through gentle, relational discipleship.", application: "Trade self-imposed religious burden for Christ's restful yoke." },
-    { ref: "Psalms 100:4", history: "A psalm of thanksgiving used in temple processions in Jerusalem.", theology: "Enter divine presence with grateful recognition of God's goodness.", application: "Begin your prayers with deliberate gratitude and praise." },
-    { ref: "Colossians 3:23", history: "Paul instructing Christian bondservants on work ethics in Colossae.", theology: "All work is elevated when performed as service directly unto the Lord.", application: "Approach daily tasks with excellence as an act of worship." },
-    { ref: "Proverbs 16:3", history: "Wisdom instruction on commending human plans to Yahweh.", theology: "Commitment of work to God aligns human thoughts with divine purpose.", application: "Entrust your project goals to God before taking action." },
-    { ref: "Isaiah 26:3", history: "Song of praise anticipating God's eternal protection.", theology: "Perfect peace (shalom shalom) is granted to those whose minds rest in Yahweh.", application: "Keep your attention fixed on God's faithfulness to maintain inner peace." },
-    { ref: "Psalms 37:4", history: "David advising against envying the prosperous wicked.", theology: "Delighting in Yahweh aligns human desires with divine will.", application: "Seek joy in God's presence, and your desires will transform." },
-    { ref: "Philippians 4:6", history: "Paul advising joy and prayerful petition over anxiety.", theology: "Grateful prayer replaces anxious thoughts with divine peace.", application: "Turn every worry into an immediate prayer of thanksgiving." },
-    { ref: "1 John 4:19", history: "John explaining the origin and practice of Christian love.", theology: "Human capacity to love God and others stems directly from God's prior love.", application: "Love others out of the abundance of love you have received." },
-    { ref: "Psalms 19:14", history: "David concluding a meditation on creation and God's law.", theology: "Words and inner thoughts should align with God's pleasing standards.", application: "Guard your spoken words and private thoughts today." },
-    { ref: "Romans 15:13", history: "Paul's benediction of hope for Jewish and Gentile unity in Rome.", theology: "The Holy Spirit fills believers with joy, peace, and overflowing hope.", application: "Allow the Holy Spirit to renew your hope during discouraging seasons." }
+// Study notes for every daily verse, keyed by reference.
+const VERSE_NOTES = {
+"Lamentations 3:22-23": {
+"history": "Lamentations mourns Jerusalem's destruction by Babylon in 586 BC. In the middle of that grief, this verse is the turning point where the writer chooses hope.",
+"theology": "God's steadfast covenant love (hesed) and compassion are never used up. Each morning brings a fresh supply, which is why the writer can call his faithfulness great.",
+"application": "Begin the day relying on mercy that is new today, not leftover from yesterday."
+},
+"Psalms 90:12": {
+"history": "This psalm is attributed to Moses and reflects on human frailty set against God's eternity, likely written during the wilderness years.",
+"theology": "Wisdom starts with an honest awareness that life is short. Counting our days is not morbid; it trains the heart to value what lasts.",
+"application": "Decide what matters most this year and give today's time to it on purpose."
+},
+"Isaiah 43:18-19": {
+"history": "Isaiah speaks to Judean exiles in Babylon. He points them beyond the Exodus, their defining rescue, to a new act of God still to come.",
+"theology": "God is a redeemer who creates new paths even in wilderness. Dwelling on the past, whether glory or failure, can blind us to what he is doing now.",
+"application": "Loosen your grip on an old regret and watch for God to work in a way you did not expect."
+},
+"2 Corinthians 5:17": {
+"history": "Paul defends his ministry to a church that judged people by outward standing. He explains that reconciliation with God changes how believers see everyone.",
+"theology": "To be in Christ is to be a new creation, not merely a improved version of the old self. The old identity has passed and a new one has begun.",
+"application": "Live from the identity you have received instead of the labels you used to carry."
+},
+"Proverbs 3:5": {
+"history": "Proverbs is collected wisdom, much of it tied to Solomon, and chapters 1-9 read like a father's counsel to his son.",
+"theology": "Trust here means wholehearted reliance, set against leaning on our own limited understanding. It does not forbid thinking; it refuses to make our reasoning the final authority.",
+"application": "When your plan and God's direction pull apart, choose reliance over your own analysis."
+},
+"Jeremiah 29:11": {
+"history": "Jeremiah wrote to exiles in Babylon around 597 BC. He told them to build homes and seek the city's good because the exile would last about seventy years.",
+"theology": "The promise is addressed to the whole community, with a long timeline. God's plans are for their welfare (shalom), a future, and a hope, but not a quick escape.",
+"application": "Hope is patient. Build a faithful life where you are now while trusting God's timing."
+},
+"Psalms 118:24": {
+"history": "Psalm 118 is a thanksgiving psalm, probably sung in festival processions. It includes the line about the stone the builders rejected, which the New Testament applies to Jesus.",
+"theology": "The day the Lord has made points to the day of his saving act. Gladness here is a response to rescue, not a mood we must manufacture.",
+"application": "Receive today as a gift and choose one specific thing to be glad about."
+},
+"Philippians 3:13-14": {
+"history": "Paul wrote from prison. He has just listed his impressive credentials and called them loss compared to knowing Christ.",
+"theology": "Forgetting what lies behind means refusing to be defined by past achievements or failures. The goal is the upward call of God in Christ, pursued with focus.",
+"application": "Do not let yesterday's defeat or success set today's direction. Press forward toward Christ."
+},
+"Joshua 1:9": {
+"history": "God commissions Joshua after Moses' death, just before Israel crosses the Jordan to enter Canaan.",
+"theology": "Courage is commanded, but it is grounded in presence: the Lord your God is with you wherever you go. Fear loses its grip when we are not facing the task alone.",
+"application": "Face what you dread today by remembering that God goes with you into it."
+},
+"Psalms 37:4": {
+"history": "A wisdom psalm attributed to David, written for people tempted to envy those who prosper through wrongdoing.",
+"theology": "Delighting in the Lord reshapes what we want. The verse is not a formula for getting anything we desire; it describes desires being aligned with God's.",
+"application": "Cultivate delight in God and notice how your desires begin to change."
+},
+"Isaiah 41:10": {
+"history": "Isaiah 41 comforts Israel, called God's servant, when the nations seem threatening and fear is rising.",
+"theology": "The command not to fear rests on four promises: I am with you, I am your God, I will strengthen you, and I will uphold you with my righteous right hand.",
+"application": "When fear rises, pray those four promises back to God one at a time."
+},
+"Deuteronomy 31:6": {
+"history": "Moses gives his farewell addresses on the plains of Moab. Israel is about to cross the Jordan without him.",
+"theology": "God himself goes with his people and will not leave or forsake them. It is a covenant promise, not a feeling of confidence.",
+"application": "In a season of transition, take courage that you are not crossing alone."
+},
+"Psalms 121:1-2": {
+"history": "This is a Song of Ascents, sung by pilgrims traveling up to Jerusalem. The hills were dangerous for travelers and were also home to pagan shrines.",
+"theology": "The question looks toward the hills, but the answer is the Maker of heaven and earth. Real help comes from the Creator, not from the places people usually look.",
+"application": "Look past the things you normally lean on and ask the Maker for help."
+},
+"Matthew 6:33": {
+"history": "This comes in the Sermon on the Mount, in Jesus' teaching about anxiety over food and clothing.",
+"theology": "The kingdom and God's righteousness are to be first. Provision follows from relationship with a Father who already knows what we need.",
+"application": "Put God's priorities first in one decision today and trust him with the rest."
+},
+"Hebrews 12:1-2": {
+"history": "Hebrews was written to believers tempted to give up under pressure. This passage follows the long list of faithful people in chapter 11.",
+"theology": "Jesus is the pioneer and perfecter of faith. He endured the cross for the joy set before him, which gives endurance a purpose.",
+"application": "Name one weight that slows you down, lay it aside, and fix your attention on Jesus."
+},
+"Psalms 143:8": {
+"history": "David prays in distress while an enemy pursues him. He asks to hear of God's steadfast love in the morning.",
+"theology": "Guidance depends on trust. David wants to hear God's love first and be shown the way second.",
+"application": "Before the demands of the day begin, ask God to remind you of his love."
+},
+"Proverbs 16:3": {
+"history": "This proverb sits among sayings about human plans and God's sovereignty. The word commit literally means to roll your works onto the Lord.",
+"theology": "Plans become established when entrusted to God rather than clutched. The aim is to align our work with his purposes.",
+"application": "Hand a current project to God in prayer before you take the next step."
+},
+"Colossians 3:23": {
+"history": "Paul writes to the church at Colossae, including slaves, and places even forced labor under the lordship of Christ.",
+"theology": "All work done for the Lord has dignity. Ordinary tasks become service when offered to Christ and not only to employers.",
+"application": "Do today's most ordinary task as if you were handing it directly to Christ."
+},
+"Psalms 27:1": {
+"history": "A psalm of David that moves from bold confidence to urgent prayer. Light, salvation, and stronghold are all images of protection.",
+"theology": "Fear is answered by who God is, not by how strong we feel. The two rhetorical questions assume the answer is no one.",
+"application": "When you feel afraid, recite who God is rather than listing what could go wrong."
+},
+"Isaiah 40:31": {
+"history": "Isaiah 40 opens the section of comfort for exiles who feel forgotten by God. The verse answers their complaint in verse 27.",
+"theology": "To wait on the Lord means hopeful expectation, not idle passivity. Those who do will find strength renewed when their own runs out.",
+"application": "When you are worn out, wait on God with expectation instead of pushing on alone."
+},
+"Romans 12:2": {
+"history": "After eleven chapters on what God has done, Paul begins with the word therefore and turns to how believers should respond.",
+"theology": "Transformation comes by renewing the mind, which resists the pattern of this age. A renewed mind is able to discern what God's will is.",
+"application": "Pick one habitual thought pattern and replace it with something true from Scripture."
+},
+"Ephesians 3:20": {
+"history": "This is the doxology that closes Paul's prayer for the Ephesians, written while he was in prison.",
+"theology": "God is able to do far more than we ask or imagine, and he does it by the power already at work within believers.",
+"application": "Pray for something larger than you normally dare, expecting God to exceed it."
+},
+"Psalms 37:5": {
+"history": "This is the same wisdom psalm as the earlier verse. To commit your way again carries the image of rolling a burden onto God.",
+"theology": "Trusting God with our path means he is the one who acts. We stop trying to control the outcome.",
+"application": "Entrust one decision or outcome to God and consciously stop managing it."
+},
+"Numbers 6:24-26": {
+"history": "These words are the priestly blessing God told Aaron and his sons to speak over Israel. It puts God's name on the people.",
+"theology": "The blessing has three parts: protection, grace, and peace (shalom). Each describes God turning his face toward his people.",
+"application": "Receive this blessing for your day, or speak it aloud over someone you love."
+},
+"Psalms 119:105": {
+"history": "Psalm 119 is the longest psalm, an acrostic celebrating God's law. A lamp in that world lit only the next few steps.",
+"theology": "God's word gives light for the next step, not a floodlight for the whole road. It guides daily walking, not just big decisions.",
+"application": "Open Scripture today asking for light on the very next step you must take."
+},
+"Exodus 14:14": {
+"history": "Israel is trapped between the Red Sea and Pharaoh's army. Moses speaks to a terrified people.",
+"theology": "The Lord fights for his people, and standing still means trusting him for what only he can do. In the next verse God tells Israel to go forward, so stillness is not an excuse for inaction.",
+"application": "Discern what you must hand to God and what he is asking you to do next."
+},
+"Joshua 24:15": {
+"history": "Joshua gathers Israel at Shechem near the end of his life to renew the covenant.",
+"theology": "There is no neutral ground. Everyone serves something, and Joshua insists on a deliberate choice, with his own household committed to the Lord.",
+"application": "Make your commitment concrete today by naming one choice that shows whom you serve."
+},
+"Psalms 62:5-6": {
+"history": "David repeats an address to his own soul, first made at the start of the psalm. He is under pressure from people who want to bring him down.",
+"theology": "Hope rests in God alone, who is rock, salvation, and fortress. Silence before him is an act of dependence.",
+"application": "Speak this to your own soul when it is restless: wait in quiet for God."
+},
+"2 Peter 3:18": {
+"history": "These are Peter's closing words, written after warning against false teachers who twist Scripture.",
+"theology": "Growth is both in grace and in knowledge of Jesus. Knowing him better is the safeguard against drifting.",
+"application": "Choose one practice that will help you know Jesus better this week."
+},
+"Psalms 5:3": {
+"history": "This is David's morning prayer when threatened by liars and violent men. Laying out a request likely echoes preparing a sacrifice.",
+"theology": "Prayer is offered, then watched for. David expects an answer and waits with attention.",
+"application": "Pray first thing, then watch during the day for how God responds."
+},
+"Nehemiah 8:10": {
+"history": "After the wall of Jerusalem was rebuilt, Ezra read the Law and the people wept. Nehemiah told them it was a holy day for celebration.",
+"theology": "The joy of the Lord is their strength. Joy rooted in God sustains people better than self-reliance, and it is meant to be shared with those who have nothing prepared.",
+"application": "Let joy in God be your strength today and share something good with someone in need."
+},
+"John 3:16": {
+"history": "Jesus speaks with Nicodemus, a Pharisee and member of the Sanhedrin who came to him at night, about being born again.",
+"theology": "God's love reaches the whole world, and the gift is his only Son. Believing in him leads to eternal life rather than perishing.",
+"application": "Rest in being loved before you earn anything, and pass that love on freely."
+},
+"1 Corinthians 13:4": {
+"history": "Paul writes to the Corinthians, whose use of spiritual gifts had become proud and divisive. Chapter 13 sits between two chapters about gifts.",
+"theology": "Love is defined by actions: patience and kindness come first. Without love, even impressive gifts amount to noise.",
+"application": "Choose patience or kindness and practice it deliberately with one specific person today."
+},
+"1 John 4:19": {
+"history": "John writes to churches unsettled by false teachers, insisting that true faith shows itself in love.",
+"theology": "Our love is a response. God loved first, and everything we give to others flows from what we have received.",
+"application": "Love someone from the abundance you have received instead of trying to earn approval."
+},
+"1 John 4:7-8": {
+"history": "This is the same letter and setting. John ties love directly to knowing God.",
+"theology": "Love comes from God, and God is love describes his character. Whoever does not love shows they have not truly known him.",
+"application": "If you notice a loveless attitude, treat it as a prompt to return to God."
+},
+"Romans 5:8": {
+"history": "Paul has been explaining that justification brings peace with God. Here he shows how far God's love went.",
+"theology": "God demonstrated his love by sending Christ to die for us while we were still sinners, before we could do anything to deserve it.",
+"application": "Show love today to someone who has not earned it."
+},
+"John 15:12-13": {
+"history": "This is part of Jesus' teaching on the night before his crucifixion. He has just called his disciples friends.",
+"theology": "The standard of love is Jesus' own. Laying down your life is the greatest expression of friendship.",
+"application": "Look for a practical sacrifice of time or comfort you can make for someone."
+},
+"Romans 8:38-39": {
+"history": "This is the climax of Romans 8, which has dealt with suffering and assurance. Paul lists everything he can think of that might separate believers from God.",
+"theology": "No power, circumstance, or even death can separate believers from God's love in Christ. The security rests on his grip, not ours.",
+"application": "When God feels distant, rest in a love that does not depend on your performance."
+},
+"Psalms 136:1": {
+"history": "This liturgical psalm has the refrain his steadfast love endures forever repeated in every verse. It was probably sung back and forth in temple worship.",
+"theology": "Hesed means covenant loyalty, and it never runs out. The refrain trains worshipers to answer every memory of God's work with thanks.",
+"application": "Recount one way you have seen God's faithfulness and give thanks for it."
+},
+"Ephesians 3:17-19": {
+"history": "Paul prays from prison that the Ephesians would be rooted and grounded in love and able to grasp Christ's love.",
+"theology": "The love of Christ surpasses knowledge, yet believers are meant to know it and be filled with the fullness of God.",
+"application": "Pray these verses for someone you care about and spend time simply thinking about Christ's love."
+},
+"Colossians 3:14": {
+"history": "Paul lists virtues for God's chosen people to put on like clothing. Love is the final garment.",
+"theology": "Love binds all the other virtues together in harmony. Without it they fall apart.",
+"application": "Check whether love is holding your patience, kindness, and humility together today."
+},
+"1 Peter 4:8": {
+"history": "Peter writes to scattered Christians under hostility and urges them to love each other earnestly. The phrase echoes Proverbs 10:12.",
+"theology": "Love covers a multitude of sins by choosing to overlook offenses and forgive, not by pretending sin is acceptable.",
+"application": "Let go of a small offense today instead of keeping a record of it."
+},
+"John 13:34-35": {
+"history": "Jesus gives this new commandment right after washing the disciples' feet.",
+"theology": "The command is new because the standard is Jesus' own love for them. The community's love for one another becomes its public witness.",
+"application": "Show visible love to someone in your church or family today."
+},
+"Psalms 103:8": {
+"history": "David praises God for his benefits, echoing God's own description of himself to Moses in Exodus 34.",
+"theology": "God is merciful, gracious, slow to anger, and rich in steadfast love. His patience is part of his character.",
+"application": "Remember God's patience with you when you are tempted to be harsh with someone."
+},
+"1 John 3:18": {
+"history": "John has just said that Christ laid down his life for us and that we should help a brother in need.",
+"theology": "Love that stays in words is incomplete. Real love acts in truth.",
+"application": "Replace one promise to help with actual help."
+},
+"Proverbs 17:17": {
+"history": "This proverb is about friendship and family loyalty in hard times.",
+"theology": "A true friend loves at all times, and a brother is born for adversity. Loyalty is proven when things are difficult.",
+"application": "Show up for someone in a hard season, even if you cannot fix anything."
+},
+"Galatians 5:22": {
+"history": "Paul contrasts the works of the flesh with the fruit of the Spirit. Fruit is singular, one cluster of qualities.",
+"theology": "These qualities are produced by the Spirit, not manufactured by effort. Love, joy, and peace are first in the list.",
+"application": "Ask the Spirit to grow one of these qualities in you today and notice where it is tested."
+},
+"Zephaniah 3:17": {
+"history": "Zephaniah warned of judgment on Judah in the seventh century BC and ends with a promise of restoration.",
+"theology": "God is in the midst of his people as a warrior who saves, rejoicing over them with gladness and quieting them with his love.",
+"application": "Picture God delighting in you and let that quiet shame or anxiety."
+},
+"Psalms 86:15": {
+"history": "David prays in distress and quotes God's self-description from Exodus 34:6.",
+"theology": "God is compassionate and gracious, slow to anger, and abounding in steadfast love and faithfulness.",
+"application": "Pray God's own description of himself back to him in your need."
+},
+"Matthew 22:37-39": {
+"history": "A lawyer asks Jesus which commandment is greatest. Jesus quotes Deuteronomy 6:5 and Leviticus 19:18.",
+"theology": "Love for God and love for neighbor summarize the entire Law and the Prophets. They cannot be separated.",
+"application": "Ask how loving your neighbor can become concrete in one action today."
+},
+"Romans 12:9-10": {
+"history": "Paul turns to practical ethics after urging believers to be living sacrifices.",
+"theology": "Real love is sincere. It hates evil, holds on to good, and honors others above oneself.",
+"application": "Try to outdo someone in showing honor today."
+},
+"Ephesians 4:2-3": {
+"history": "Paul urges the Ephesians to live worthy of their calling and keep the unity the Spirit gives.",
+"theology": "Unity is protected by humility, gentleness, patience, and bearing with one another in love.",
+"application": "Choose to bear patiently with someone's irritating habit."
+},
+"1 Corinthians 16:14": {
+"history": "These are among the closing instructions of a letter that corrected a divided church.",
+"theology": "Everything we do is to be done in love. Love is not one activity among many but the way all of them are done.",
+"application": "Filter your words and actions today through the question: is this loving?"
+},
+"1 John 4:11": {
+"history": "John has just described how God showed his love by sending his Son.",
+"theology": "Because God loved us so much, we are obligated to love one another. Our response is modeled on his.",
+"application": "Choose to love someone who is hard to love."
+},
+"Psalms 63:3": {
+"history": "David writes in the wilderness of Judah, likely while fleeing. He is physically dry but spiritually satisfied in God.",
+"theology": "God's steadfast love is better than life itself. Praise flows naturally when we value his love above comfort.",
+"application": "Notice what you value above God's love and place it in its proper rank."
+},
+"Jeremiah 31:3": {
+"history": "This comes from Jeremiah's Book of Consolation, spoken to exiles who feared that God had abandoned them.",
+"theology": "God loves his people with an everlasting love and draws them to himself with steadfast kindness, even after judgment.",
+"application": "When you feel you have wandered, remember that God is drawing you back."
+},
+"Ephesians 5:2": {
+"history": "Paul calls believers to imitate God and walk in love as Christ loved us.",
+"theology": "Christ's love was costly and self-giving, a fragrant offering to God. Imitating him means love that costs something.",
+"application": "Do one costly act of kindness without expecting anything back."
+},
+"Luke 6:35": {
+"history": "Jesus speaks in the Sermon on the Plain, telling his followers to love their enemies, do good, and lend without expecting repayment.",
+"theology": "Those who do so act like sons of the Most High, who is kind even to the ungrateful and the evil.",
+"application": "Do good today to someone who cannot repay you."
+},
+"Romans 13:8": {
+"history": "Paul has been discussing obligations to authorities and then widens to the one debt that is never fully paid.",
+"theology": "Love is a continuing debt, and it fulfills the Law because it does no wrong to a neighbor.",
+"application": "Treat love as an ongoing obligation, not a gift you give only when you feel like it."
+},
+"Philippians 4:6": {
+"history": "Paul wrote to the church at Philippi from prison, and the letter is full of joy despite his circumstances.",
+"theology": "Anxiety is answered with prayer and petition offered with thanksgiving. Gratitude shifts attention from what is missing to who is listening.",
+"application": "Turn one worry into a specific prayer today and include something you are thankful for."
+},
+"Philippians 4:7": {
+"history": "This verse follows the command not to be anxious. The word translated guard is a military term for a sentry.",
+"theology": "God's peace surpasses understanding and stands guard over hearts and minds in Christ Jesus. It protects even when circumstances have not changed.",
+"application": "Ask for God's peace to stand guard over your thoughts and notice when it arrives."
+},
+"Isaiah 26:3": {
+"history": "This is part of a song of praise that Judah will sing after God's deliverance. It celebrates a strong city built on trust.",
+"theology": "God keeps in perfect peace (shalom, shalom) the person whose mind is steadfast because they trust in him. Peace follows where attention is fixed.",
+"application": "When your mind scatters, redirect it deliberately to one truth about God."
+},
+"John 14:27": {
+"history": "Jesus speaks to his disciples on the night before his crucifixion, when they are troubled by his coming departure.",
+"theology": "The peace Christ gives is different from what the world gives. It does not depend on calm circumstances because it comes from his presence.",
+"application": "Receive his peace as a gift instead of trying to produce calm yourself."
+},
+"Matthew 11:28": {
+"history": "Jesus invites people exhausted by demanding religious expectations, shortly after criticizing cities that rejected him.",
+"theology": "Rest is found in coming to Christ, not in more effort. His yoke is gentle and his burden is light because he walks alongside.",
+"application": "Bring the thing that is wearing you out to Jesus in prayer and let him carry it."
+},
+"Psalms 46:10": {
+"history": "This psalm was written by the sons of Korah in a time of upheaval, using images of earthquakes and warring nations.",
+"theology": "To be still means to stop striving and acknowledge that God is God. He will be exalted among the nations whether or not we manage to control events.",
+"application": "Pause for a few minutes of silence and remember that God is in charge."
+},
+"Psalms 23:1": {
+"history": "David reflects on his own years as a shepherd and uses that picture of care for God's relationship with his people.",
+"theology": "If the Lord is my shepherd, I lack nothing essential. The shepherd leads, feeds, protects, and knows each sheep.",
+"application": "Rest today in the knowledge that your Shepherd is responsible for your care."
+},
+"Psalms 23:4": {
+"history": "The valley of the shadow of death describes the darkest and most dangerous path. David shifts from speaking about God to speaking to him.",
+"theology": "God's presence is the comfort in the darkest valley. The rod and staff are tools of protection and guidance.",
+"application": "If you are in a hard place, speak to God directly instead of about him."
+},
+"Psalms 4:8": {
+"history": "David prays in the evening while under pressure from critics who spread lies about him.",
+"theology": "Peaceful sleep comes from knowing the Lord alone keeps us safe. Safety is a matter of trust, not circumstances.",
+"application": "Hand the unresolved problems of the day to God before you go to bed."
+},
+"Colossians 3:15": {
+"history": "Paul continues his instructions about putting on Christ's character, here focusing on life together as one body.",
+"theology": "Let Christ's peace rule, as an umpire, in your hearts. Peace is the call to unity and is meant to settle disputes inside the church.",
+"application": "When you feel torn, ask which choice leaves peace and unity intact."
+},
+"1 Peter 5:7": {
+"history": "Peter writes to Christians scattered across Asia Minor who are facing hostility and suffering.",
+"theology": "Casting anxieties on God is an act of humility. We can do it because he cares for us personally.",
+"application": "Name your biggest anxiety out loud and consciously hand it over to God."
+},
+"Psalms 55:22": {
+"history": "David writes while betrayed by a close friend. His heartbreak is raw throughout the psalm.",
+"theology": "God sustains those who give their burdens to him and does not let the righteous be shaken. The invitation comes from someone who has felt crushing weight.",
+"application": "Cast your burden on God again today, as many times as you need to."
+},
+"Matthew 6:34": {
+"history": "This is the end of Jesus' teaching on anxiety in the Sermon on the Mount.",
+"theology": "Each day has enough trouble of its own. Worry tries to borrow tomorrow's burdens before they arrive, and God supplies grace for today.",
+"application": "Deal with today's needs and leave tomorrow's questions to God."
+},
+"John 16:33": {
+"history": "Jesus finishes his long conversation with the disciples, knowing they will soon scatter.",
+"theology": "He promises peace in himself while admitting that the world brings trouble. Courage comes from the fact that he has already overcome the world.",
+"application": "Expect difficulty without being surprised, and keep your confidence in Christ's victory."
+},
+"Romans 15:13": {
+"history": "This is Paul's blessing near the end of Romans, written to a church with Jews and Gentiles learning to live together.",
+"theology": "The God of hope fills believers with joy and peace as they trust him, so that hope overflows by the power of the Holy Spirit.",
+"application": "Ask the Holy Spirit to fill you with hope, especially if you feel discouraged."
+},
+"Psalms 94:19": {
+"history": "The psalmist is troubled by injustice and by the thought that wicked people seem to flourish.",
+"theology": "When anxious thoughts multiply, God's consolations bring joy to the soul. Comfort comes by turning to him, not by reasoning every worry away.",
+"application": "When your thoughts spiral, stop and ask God for comfort."
+},
+"Isaiah 32:17": {
+"history": "Isaiah looks toward a future era when God's Spirit is poured out and justice reigns.",
+"theology": "Peace and security are the fruit of righteousness. Lasting peace is rooted in right relationships with God and others.",
+"application": "Pursue what is right in a small matter and expect peace to follow."
+},
+"2 Thessalonians 3:16": {
+"history": "Paul closes a letter to a church that was unsettled and confused about the Lord's return.",
+"theology": "The Lord of peace himself gives peace at all times and in every circumstance. Peace is a gift tied to his presence with all of us.",
+"application": "Pray for peace for yourself and for someone around you who is unsettled."
+},
+"Psalms 29:11": {
+"history": "Psalm 29 describes God's voice in a powerful storm sweeping across the land.",
+"theology": "The God who commands the storm gives strength to his people and blesses them with peace. His power is on their side.",
+"application": "Remember that the one who rules the storm is the same one who gives you strength."
+},
+"Psalms 34:4": {
+"history": "The title links this psalm to a moment when David was in great danger among the Philistines.",
+"theology": "David sought the Lord and was answered, and God delivered him from all his fears. Fears themselves, not only circumstances, can be rescued.",
+"application": "Seek God in prayer about a specific fear and expect him to answer."
+},
+"Proverbs 12:25": {
+"history": "This is a proverb about the weight of anxiety and the power of words.",
+"theology": "Anxiety weighs down the heart, but a good word cheers it. Encouragement is a real remedy.",
+"application": "Give a sincere word of encouragement to someone who is weighed down today."
+},
+"Psalms 56:3-4": {
+"history": "The title places this psalm when David was seized by the Philistines in Gath.",
+"theology": "David admits he is afraid, then chooses trust. Faith does not deny fear; it takes it to God, who is greater than flesh.",
+"application": "When you are afraid, say so honestly and then say aloud what you will trust."
+},
+"Matthew 6:25-26": {
+"history": "Jesus points to birds in the Sermon on the Mount to challenge worry about daily needs.",
+"theology": "If the Father feeds birds, he will provide for people who are worth more. Worry cannot add anything to life.",
+"application": "Watch a bird or look out a window and remind yourself the Father is providing."
+},
+"Psalms 91:1-2": {
+"history": "The author of this psalm is not named. It describes God as a refuge for those who live close to him.",
+"theology": "Dwelling in the shelter of the Most High means a life lived in his presence. The psalmist declares that God is his refuge and fortress.",
+"application": "Make a habit of dwelling in God's presence, not only running to him in crisis."
+},
+"Psalms 131:2": {
+"history": "This is a short Song of Ascents attributed to David about humility and trust.",
+"theology": "A weaned child is content simply being with its mother and no longer cries for milk. Soul calm comes from resting in God and not demanding answers.",
+"application": "Quiet your soul today without demanding that every question be answered."
+},
+"Isaiah 30:15": {
+"history": "Judah wanted to make an alliance with Egypt for protection, and Isaiah told them to rely on God instead.",
+"theology": "Salvation is found in returning and resting, and strength in quietness and trust. The tragic note follows: they were unwilling.",
+"application": "When you are tempted to rely on your own schemes, choose rest and trust instead."
+},
+"Psalms 62:1-2": {
+"history": "David's soul waits in silence for God alone, in the midst of attack. He repeats this refrain later in the psalm.",
+"theology": "Salvation and security come from God alone, who is rock and fortress. Silence before him is dependence.",
+"application": "Spend a few quiet minutes today waiting on God and not asking for anything."
+},
+"Habakkuk 3:17-18": {
+"history": "Habakkuk prays as the Babylonian invasion approaches. He imagines every source of food failing.",
+"theology": "Joy does not depend on provision or results. Even when everything fails, he will rejoice in the Lord, his Savior.",
+"application": "Choose to rejoice in God even if one thing you rely on fails."
+},
+"Psalms 16:8": {
+"history": "David is seeking refuge in God and delighting in him as his portion and inheritance.",
+"theology": "Keeping the Lord always before us gives steadiness. With God at the right hand, we are not shaken.",
+"application": "Practice a short reminder of God's presence during the day."
+},
+"Psalms 138:3": {
+"history": "David gives thanks to God with his whole heart for answered prayer.",
+"theology": "God answered on the day he called and increased his strength of soul. God's answer sometimes comes as inner strength.",
+"application": "Look for ways God has strengthened you, even if circumstances did not change."
+},
+"Psalms 3:5": {
+"history": "The title says David wrote this while fleeing from his son Absalom, a time of deep danger and grief.",
+"theology": "David can lie down and sleep because the Lord sustains him. Rest is possible even under threat when we trust God.",
+"application": "Let go of your worries at bedtime and sleep as an act of trust."
+},
+"John 11:25-26": {
+"history": "Jesus speaks to Martha at Lazarus' tomb shortly before raising him from the dead.",
+"theology": "Jesus does not only give resurrection; he is the resurrection and the life. Those who believe in him will live even though they die.",
+"application": "Hold on to this promise in the face of loss, and answer Jesus' question: do you believe this?"
+},
+"Matthew 28:5-6": {
+"history": "Women come to Jesus' tomb on Sunday morning. An angel announces what has happened.",
+"theology": "He is not here, for he has risen as he said. The resurrection confirms Jesus' claims and defeats death.",
+"application": "Say Jesus is risen aloud and let it shape how you view today's problems."
+},
+"1 Corinthians 15:57": {
+"history": "Paul ends his long chapter on the resurrection, written to a church where some doubted bodily resurrection.",
+"theology": "God gives victory over sin and death through our Lord Jesus Christ. Victory is a gift to be received with thanks.",
+"application": "Give thanks to God for a victory in your life that you did not earn."
+},
+"Romans 6:4": {
+"history": "Paul explains that those who are baptized into Christ share in his death and resurrection.",
+"theology": "Believers were buried with Christ so that they might walk in newness of life, as Christ was raised by the glory of the Father.",
+"application": "Ask what in your daily habits shows new life instead of the old one."
+},
+"1 Peter 1:3": {
+"history": "Peter writes to Christians who are suffering, beginning with praise for what God has done.",
+"theology": "God has caused believers to be born again to a living hope through Jesus' resurrection. The hope is alive because Christ is alive.",
+"application": "Thank God for a living hope that does not depend on present circumstances."
+},
+"Luke 24:5-6": {
+"history": "Women come to the tomb with spices and find it empty. Two men in dazzling clothes confront them with a question.",
+"theology": "Why do you seek the living among the dead? Jesus is not in the tomb but has risen, as he told them.",
+"application": "Stop looking for life in what is dead and turn to the risen Christ."
+},
+"Romans 10:9": {
+"history": "Paul explains how salvation comes to both Jews and Gentiles.",
+"theology": "Confessing Jesus as Lord and believing God raised him from the dead results in salvation. Inner faith and outward confession belong together.",
+"application": "Say aloud that Jesus is Lord and mean it from the heart."
+},
+"1 Corinthians 15:20": {
+"history": "Paul answers those who denied the resurrection by tying it to Christ's own.",
+"theology": "Christ has been raised as the firstfruits of those who have fallen asleep. His resurrection guarantees the harvest of others.",
+"application": "Take comfort that the resurrection of believers is guaranteed by Christ's."
+},
+"Romans 8:11": {
+"history": "Paul writes about the Holy Spirit's indwelling in believers.",
+"theology": "The Spirit who raised Jesus from the dead lives in believers and will give life to their mortal bodies. Resurrection power is already at work in them.",
+"application": "Remember that the same Spirit who raised Jesus lives in you today."
+},
+"Colossians 3:1-2": {
+"history": "Paul tells believers that since they have been raised with Christ, their focus should change.",
+"theology": "Seek the things above, where Christ is seated at God's right hand. Setting your mind there reshapes priorities on earth.",
+"application": "Ask what you are setting your mind on and shift your attention to what is eternal."
+},
+"Hebrews 11:1": {
+"history": "The author opens a chapter that lists faithful people from Abel to the prophets, addressed to believers tempted to quit.",
+"theology": "Faith is the assurance of things hoped for and the conviction of things not seen. It treats God's promises as more real than visible circumstances.",
+"application": "Act today on one promise of God even though you cannot yet see the result."
+},
+"Hebrews 11:6": {
+"history": "This verse comes in the middle of the chapter on faith, explaining the example of Enoch.",
+"theology": "Without faith it is impossible to please God. Anyone who comes to him must believe that he exists and rewards those who seek him.",
+"application": "Come to God today believing he is there and responds to those who seek him."
+},
+"2 Corinthians 5:7": {
+"history": "Paul explains why he does not lose heart even though his body is wearing out.",
+"theology": "We walk by faith, not by sight. Daily life is lived toward a reality we have not yet seen.",
+"application": "Make one decision today based on trust in God, not on what you can see."
+},
+"Mark 9:23": {
+"history": "A father brings a boy with an unclean spirit to Jesus after the disciples failed to help.",
+"theology": "All things are possible for one who believes. The father's honest prayer, I believe, help my unbelief, shows faith and doubt can exist together.",
+"application": "Bring both your faith and your doubts to Jesus and ask him for help."
+},
+"Matthew 17:20": {
+"history": "Jesus answers the disciples who ask why they could not heal the boy.",
+"theology": "Faith as small as a mustard seed can move mountains. The point is the power of God that faith relies on, not the amount of faith.",
+"application": "Trust God with one impossible-seeming situation, however small your faith feels."
+},
+"Romans 10:17": {
+"history": "Paul reasons that people cannot call on someone they have not heard.",
+"theology": "Faith comes from hearing, and hearing comes through the word of Christ. Faith is nourished by regularly hearing the gospel.",
+"application": "Spend time hearing God's word today so your faith is fed."
+},
+"Hebrews 10:23": {
+"history": "The author encourages wavering believers to hold on together.",
+"theology": "We hold fast the confession of our hope without wavering because God who promised is faithful. The strength is in God's faithfulness, not ours.",
+"application": "Hold on to a promise of God today, remembering that he is faithful."
+},
+"Romans 5:3-5": {
+"history": "Paul has just explained that believers are justified by faith and have peace with God.",
+"theology": "Suffering produces endurance, endurance produces character, and character produces hope. This hope does not put us to shame because God's love has been poured into our hearts.",
+"application": "Look at a current difficulty and ask what endurance and character God may be building."
+},
+"Hebrews 6:19": {
+"history": "The author describes God's unbreakable promise as a source of encouragement for believers.",
+"theology": "Hope is an anchor for the soul, firm and secure. It reaches into the presence of God where Jesus has gone before us.",
+"application": "When life feels unstable, fix your hope on Christ as an anchor."
+},
+"Psalms 42:11": {
+"history": "This psalm was written by the sons of Korah. The writer is depressed and longs for God while others taunt him.",
+"theology": "The psalmist speaks to his own soul, questioning why it is downcast, and tells it to hope in God. He expects to praise him again.",
+"application": "Talk to your own heart honestly and direct it toward hope in God."
+},
+"Romans 8:24-25": {
+"history": "Paul speaks of creation and believers groaning as they wait for final redemption.",
+"theology": "Hope that is seen is not hope. We wait for what we do not see with patience.",
+"application": "Practice patience in an area where you are waiting on God."
+},
+"1 Peter 1:8-9": {
+"history": "Peter writes to Christians who have not seen Jesus yet love him.",
+"theology": "Believers rejoice with joy that is inexpressible and filled with glory as they receive the outcome of their faith, the salvation of their souls.",
+"application": "Express your love for Jesus today even though you cannot see him."
+},
+"Titus 2:13": {
+"history": "Paul writes to Titus, who is leading churches in Crete, about living godly lives in the present age.",
+"theology": "Believers wait for the blessed hope, the appearing of the glory of our great God and Savior Jesus Christ. The hope is a person returning.",
+"application": "Let the expectation of Christ's return shape how you spend today."
+},
+"Lamentations 3:25": {
+"history": "This verse is near the center of Lamentations, which mourns the destruction of Jerusalem.",
+"theology": "The Lord is good to those who wait for him and seek him. Waiting is full of expectation because God's character is good.",
+"application": "Wait on God today, expecting him to be good to you."
+},
+"Psalms 130:5": {
+"history": "This is a Song of Ascents from someone calling out to God from the depths.",
+"theology": "The psalmist waits for the Lord with his soul and hopes in his word. Waiting is active trust in what God has said.",
+"application": "Anchor your waiting in a specific promise from God's word."
+},
+"Isaiah 25:9": {
+"history": "Isaiah describes a future day when God defeats death and wipes away tears.",
+"theology": "On that day people will say this is our God, we have waited for him, and he will save us. Waiting ends in joy.",
+"application": "Look forward to the day when waiting turns into rejoicing."
+},
+"Romans 12:12": {
+"history": "Paul gives short practical commands to the church in Rome.",
+"theology": "Rejoice in hope, be patient in tribulation, and be constant in prayer. Hope, endurance, and prayer work together.",
+"application": "Pick one of these three commands and practice it today."
+},
+"Psalms 71:14": {
+"history": "The psalmist is old and asking God not to forsake him in his old age.",
+"theology": "Hope continues to grow and praise increases. Faith deepens over a lifetime rather than fading.",
+"application": "Praise God more, not less, as you go through long seasons."
+},
+"Psalms 33:20-22": {
+"history": "This psalm celebrates God as creator and as help of those who fear him.",
+"theology": "We wait for the Lord, who is our help and shield. Our hearts rejoice in him because we trust his holy name.",
+"application": "Say the words of this psalm as your prayer: let your steadfast love be upon us."
+},
+"Mark 11:24": {
+"history": "Jesus teaches about faith in prayer after the withered fig tree.",
+"theology": "Believe that you have received what you ask for in prayer, and it will be yours. The call is to confident prayer aligned with God's will.",
+"application": "Pray with confidence today and trust that God hears."
+},
+"Philippians 4:13": {
+"history": "Paul writes from prison and has just said he has learned to be content in plenty and in need. The verse is about enduring any circumstance, not about achieving any goal.",
+"theology": "Christ gives the strength to endure and remain faithful in every situation. The strength comes from him, not from our own resources.",
+"application": "Rely on Christ's strength for whatever you face today, whether abundance or lack."
+},
+"Isaiah 40:29": {
+"history": "Isaiah comforts exiles who feel that God has overlooked them. He reminds them of the Creator's power.",
+"theology": "God gives power to the faint and increases strength for those who have none. Weakness is the place where his strength is most needed.",
+"application": "Admit where you are weak and ask God to supply what you lack."
+},
+"Psalms 28:7": {
+"history": "David praises God for hearing his plea for mercy and answering his cry.",
+"theology": "The Lord is strength and shield, and trusting him brings help and a heart that exults. Gratitude follows answered prayer.",
+"application": "Thank God specifically for a time he has helped you."
+},
+"Psalms 18:2": {
+"history": "This psalm records David's thanks after God delivered him from Saul and his enemies. He piles up images of protection.",
+"theology": "God is rock, fortress, deliverer, shield, and stronghold. Each picture shows a different way he protects.",
+"application": "Choose the image of God that you need most today and pray it back to him."
+},
+"2 Corinthians 12:9": {
+"history": "Paul pleaded three times for relief from a thorn in the flesh and received this answer from the Lord.",
+"theology": "God's grace is sufficient, and his power is made perfect in weakness. Weakness becomes the stage on which God's strength is displayed.",
+"application": "Look at a weakness differently today: as a place where God's power can show."
+},
+"Ephesians 6:10": {
+"history": "Paul begins his closing instructions to the Ephesians, using the image of a soldier's armor.",
+"theology": "Believers are to be strong in the Lord and in the strength of his might, not in their own. Standing firm begins with dependence.",
+"application": "Begin the day by asking the Lord for his strength before you take on anything."
+},
+"2 Timothy 1:7": {
+"history": "Paul writes to Timothy near the end of his life. Timothy seems to be timid and tempted to be ashamed of the gospel.",
+"theology": "God has not given a spirit of fear, but of power, love, and self-control. Timidity is not from God.",
+"application": "Replace fear with action based on love and self-control today."
+},
+"Psalms 31:24": {
+"history": "The psalm ends with encouragement after David's cries for rescue.",
+"theology": "Be strong and let your heart take courage, all who wait for the Lord. Courage is connected to hope in God.",
+"application": "Encourage someone who is waiting on God and be encouraged yourself."
+},
+"1 Chronicles 16:11": {
+"history": "This comes from David's psalm of thanks when the ark was brought into Jerusalem.",
+"theology": "Seek the Lord and his strength and seek his presence continually. God is both the source of strength and the one to be sought.",
+"application": "Make a habit of seeking God's presence throughout the day, not only in set times."
+},
+"Psalms 73:26": {
+"history": "Asaph was envious of the prosperity of the wicked until he entered the sanctuary and saw the larger picture.",
+"theology": "Flesh and heart may fail, but God is the strength of the heart and our portion forever. Even failing strength cannot take away what God gives.",
+"application": "When you feel your strength failing, remind yourself that God remains."
+},
+"Exodus 15:2": {
+"history": "This is part of the Song of Moses sung after Israel crossed the Red Sea.",
+"theology": "The Lord is my strength and my song and has become my salvation. Praise is the natural response to God's rescue.",
+"application": "Sing or speak words of praise for what God has rescued you from."
+},
+"Isaiah 12:2": {
+"history": "This is a song the redeemed will sing in the day of God's salvation.",
+"theology": "God is salvation, so there is no need to be afraid. The Lord is my strength and my song, repeating the line from Exodus.",
+"application": "Trust God with a fear today and give praise in advance for his help."
+},
+"Nahum 1:7": {
+"history": "Nahum prophesied against Nineveh, yet this verse is a note of comfort to those who trust God.",
+"theology": "The Lord is good and a stronghold in the day of trouble, and he knows those who take refuge in him. Judgment on enemies and refuge for believers come from the same God.",
+"application": "Take refuge in God and trust that he knows you personally."
+},
+"Psalms 46:1": {
+"history": "The sons of Korah wrote this psalm about God's protection when the earth itself seems to give way.",
+"theology": "God is a refuge and strength and a very present help in trouble. He is not distant when trouble comes.",
+"application": "Run to God in prayer first when trouble comes today."
+},
+"Deuteronomy 33:27": {
+"history": "Moses blesses the tribes of Israel before his death.",
+"theology": "The eternal God is a dwelling place, and underneath are the everlasting arms. God holds his people up from beneath.",
+"application": "When you feel you are falling, picture God's arms underneath you."
+},
+"Psalms 118:6": {
+"history": "The psalmist describes being surrounded by enemies yet standing secure.",
+"theology": "With the Lord on my side I will not fear. The question what can man do to me puts human threats in perspective.",
+"application": "Name something you fear from people and place it beside the fact that God is on your side."
+},
+"2 Chronicles 15:7": {
+"history": "The prophet Azariah gives this message to King Asa of Judah, urging him to continue reforms.",
+"theology": "Be strong and do not give up, for your work will be rewarded. Perseverance in faithful work is not wasted.",
+"application": "Keep going with a faithful task you have been tempted to abandon."
+},
+"1 Corinthians 16:13": {
+"history": "These are brief closing instructions in Paul's letter to a church marked by division and immaturity.",
+"theology": "Be watchful, stand firm in the faith, act like men, be strong. Spiritual strength requires alertness and courage.",
+"application": "Stay alert today to what could pull you away from your convictions."
+},
+"Psalms 144:1": {
+"history": "David praises God as the one who trains his hands for war and fingers for battle.",
+"theology": "God equips his people for the struggles they face. Skill and strength are both gifts from him.",
+"application": "Thank God for the abilities he has given you and use them for his purposes."
+},
+"Habakkuk 3:19": {
+"history": "Habakkuk ends his prayer by confessing trust in God even though invasion and famine are coming.",
+"theology": "God is my strength, and he makes my feet like the deer's and makes me tread on high places. He gives surefootedness on hard terrain.",
+"application": "Ask God for steady footing on a difficult path."
+},
+"Zechariah 4:6": {
+"history": "The Lord gives this word through Zechariah to Zerubbabel, who is leading the rebuilding of the temple.",
+"theology": "Not by might nor by power, but by my Spirit, says the Lord of hosts. God's work is accomplished by his Spirit, not human force.",
+"application": "Bring a task to God that you have been trying to force and ask for his Spirit's help."
+},
+"Romans 8:31": {
+"history": "Paul reaches the high point of his argument that nothing can separate believers from God's love.",
+"theology": "If God is for us, who can be against us? The God who gave his Son is entirely on our side.",
+"application": "Remember that God is for you when you feel opposed."
+},
+"Psalms 20:7": {
+"history": "This psalm is a prayer for the king before battle. Chariots and horses were the military technology of the day.",
+"theology": "Some trust in chariots and some in horses, but we trust in the name of the Lord our God. Real security is not in human resources.",
+"application": "Notice what you are trusting in and move your trust to God."
+},
+"Psalms 59:16": {
+"history": "The title says David wrote this when Saul sent men to watch his house to kill him.",
+"theology": "David will sing of God's strength and steadfast love in the morning because God has been his fortress. Praise comes even from a place of threat.",
+"application": "Greet the day with praise for God's strength and love."
+},
+"Proverbs 18:10": {
+"history": "This proverb pictures a fortified tower that offers protection from enemies.",
+"theology": "The name of the Lord is a strong tower, and the righteous run into it and are safe. God's character is a place of refuge.",
+"application": "Run to God in prayer when you feel under threat today."
+},
+"Isaiah 54:17": {
+"history": "Isaiah speaks to the people of God about their future security.",
+"theology": "No weapon formed against you shall succeed, and every tongue that accuses will be refuted. This is the heritage of the servants of the Lord, not a promise that no trouble will come.",
+"application": "Trust that God will defend his people and leave justice to him."
+},
+"1 Samuel 17:47": {
+"history": "David confronts the giant Goliath, armed with a sling and trust in God.",
+"theology": "The battle is the Lord's, and he does not save with sword and spear. David understands the fight in terms of God's honor.",
+"application": "Face a giant in your life today by remembering that the battle belongs to God."
+},
+"Psalms 121:7-8": {
+"history": "This Song of Ascents finishes with a promise of God's protection for pilgrims on their journey.",
+"theology": "The Lord will keep you from all evil and watch over your going out and your coming in from now on and forevermore. His care covers daily life without end.",
+"application": "Entrust your comings and goings to God today."
+},
+"Ephesians 3:16": {
+"history": "Paul prays for the Ephesians from prison, asking that they be strengthened.",
+"theology": "The inner being is strengthened with power through the Spirit according to the riches of God's glory. Strength at the core matters more than outward strength.",
+"application": "Pray for inner strength for yourself and for someone you love."
+},
+"2 Corinthians 4:16": {
+"history": "Paul is describing the hardships of his ministry and why he does not give up.",
+"theology": "Though the outer self wastes away, the inner self is being renewed day by day. Daily renewal is possible even when the body is suffering.",
+"application": "Take time today to be renewed inwardly through prayer and Scripture."
+},
+"Psalms 84:5": {
+"history": "The sons of Korah describe the joy of pilgrims traveling up to the temple.",
+"theology": "Blessed are those whose strength is in God, and in whose hearts are the highways to Zion. Strength is found by setting the heart on God's presence.",
+"application": "Set your heart on the journey toward God's presence today."
+},
+"Proverbs 2:6": {
+"history": "This is part of a father's appeal to his son to seek wisdom as hidden treasure.",
+"theology": "The Lord gives wisdom, and from his mouth come knowledge and understanding. Wisdom is a gift from God, not just human cleverness.",
+"application": "Ask God for wisdom and pay attention to how he gives it."
+},
+"James 1:5": {
+"history": "James writes to scattered Jewish Christians facing trials and tells them how to get wisdom in the midst.",
+"theology": "If anyone lacks wisdom, he should ask God, who gives generously without reproach. God does not scold us for asking.",
+"application": "Ask God for wisdom in a specific decision and expect him to give it."
+},
+"Proverbs 4:7": {
+"history": "A father urges his son to prize wisdom above all else.",
+"theology": "The beginning of wisdom is to get wisdom. It is worth sacrificing other things to gain understanding.",
+"application": "Invest time in learning something that will make you wiser."
+},
+"Psalms 32:8": {
+"history": "David writes after confessing sin and experiencing forgiveness.",
+"theology": "God promises to instruct and teach in the way we should go and to counsel us with his eye on us. Guidance is personal and attentive.",
+"application": "Be willing to be taught by God, and do not resist his direction."
+},
+"Proverbs 19:21": {
+"history": "This proverb contrasts human planning with God's purpose.",
+"theology": "Many are the plans in the human heart, but it is the purpose of the Lord that stands. God's will outlasts our schemes.",
+"application": "Hold your plans loosely and stay open to what God is doing."
+},
+"Proverbs 11:14": {
+"history": "This proverb is about leadership and wisdom in decision-making.",
+"theology": "Where there is no guidance a people falls, but in an abundance of counselors there is safety. Wise people seek advice.",
+"application": "Ask a wise person for advice about a decision you are facing."
+},
+"Psalms 25:4-5": {
+"history": "David asks God for guidance, trusting in him as the God of his salvation.",
+"theology": "Show me your ways and teach me your paths is a prayer for both direction and understanding. Waiting is part of being taught.",
+"application": "Pray this prayer before making a decision and wait for God's leading."
+},
+"Isaiah 30:21": {
+"history": "Isaiah speaks to a people whom God will lead back after discipline.",
+"theology": "Your ears will hear a word behind you saying this is the way, walk in it, whether you turn to the right or left. God guides those who are listening.",
+"application": "Listen for God's direction today through Scripture, prayer, and counsel."
+},
+"Proverbs 9:10": {
+"history": "The first section of Proverbs ends with a summary of where wisdom begins.",
+"theology": "The fear of the Lord is the beginning of wisdom, and knowledge of the Holy One is insight. Reverence for God is the foundation for wise living.",
+"application": "Begin your decisions with awe for God and see how they change."
+},
+"Proverbs 15:1": {
+"history": "This proverb is about the effect of speech on conflict.",
+"theology": "A soft answer turns away wrath, but a harsh word stirs up anger. Gentle words can defuse tension.",
+"application": "Reply to someone calmly today instead of reacting sharply."
+},
+"Proverbs 27:17": {
+"history": "This proverb is about the value of friendship and challenge.",
+"theology": "As iron sharpens iron, one person sharpens another. Good friends make each other better.",
+"application": "Spend time with someone who sharpens you and offer the same in return."
+},
+"Proverbs 22:6": {
+"history": "This is a general principle of wisdom about training children, not an absolute guarantee.",
+"theology": "Training a child in the way he should go gives him a good direction for life, and it tends to last into adulthood.",
+"application": "Invest patiently in a child's character and trust God for the results."
+},
+"Ecclesiastes 3:1": {
+"history": "The Preacher reflects on the rhythms of life with a series of contrasting seasons.",
+"theology": "There is a time for everything under heaven. Wisdom includes recognizing which season we are in.",
+"application": "Ask what season you are in and respond to it with wisdom."
+},
+"Proverbs 14:12": {
+"history": "This proverb is a warning about self-confidence.",
+"theology": "There is a way that seems right to a man, but its end is the way to death. Feeling right is not the same as being right.",
+"application": "Test a confident assumption against Scripture and wise counsel."
+},
+"Psalms 111:10": {
+"history": "This psalm praises God's works and concludes with the theme of wisdom.",
+"theology": "The fear of the Lord is the beginning of wisdom, and those who practice it have good understanding. Wisdom is shown in obedience.",
+"application": "Turn knowledge of God into action in one small way today."
+},
+"Proverbs 13:20": {
+"history": "This proverb is about the influence of friends.",
+"theology": "Whoever walks with the wise becomes wise, but the companion of fools will suffer harm. The people we spend time with shape us.",
+"application": "Evaluate the influences in your life and choose to spend time with the wise."
+},
+"Proverbs 4:23": {
+"history": "A father urges his son to take care of his inner life.",
+"theology": "Guard your heart above everything else, for from it flow the springs of life. Everything we do flows from the heart.",
+"application": "Be careful about what you allow into your heart through what you watch, read, and dwell on."
+},
+"Proverbs 10:12": {
+"history": "This proverb contrasts hatred and love in relationships.",
+"theology": "Hatred stirs up strife, but love covers all offenses. Love chooses not to broadcast faults.",
+"application": "Cover a small offense with love instead of bringing it up."
+},
+"Proverbs 21:2": {
+"history": "This proverb is about self-deception and God's knowledge.",
+"theology": "Every way of a man is right in his own eyes, but the Lord weighs the heart. God sees our motives, not just actions.",
+"application": "Ask God to show you your real motives in something you are doing."
+},
+"Proverbs 29:25": {
+"history": "This proverb is about the danger of caring too much about people's opinions.",
+"theology": "The fear of man lays a snare, but whoever trusts in the Lord is safe. Fear of what others think can control us.",
+"application": "Notice where you are acting out of fear of what others will think."
+},
+"Proverbs 31:30": {
+"history": "The book of Proverbs ends with a description of a woman of strength and character.",
+"theology": "Charm is deceitful and beauty is vain, but a woman who fears the Lord is to be praised. Lasting worth comes from reverence for God.",
+"application": "Value character and reverence for God above appearance or charm."
+},
+"Proverbs 3:13": {
+"history": "This is part of a poem praising wisdom as better than silver and gold.",
+"theology": "Blessed is the one who finds wisdom and who gets understanding. Wisdom brings more lasting benefit than wealth.",
+"application": "Ask yourself whether you pursue wisdom as eagerly as you pursue wealth."
+},
+"Psalms 119:11": {
+"history": "The psalmist is writing about the role of Scripture in the pursuit of holiness.",
+"theology": "Storing up God's word in the heart helps a person avoid sin. Memorized Scripture is available when temptation comes.",
+"application": "Memorize one verse today that you can use when you are tempted."
+},
+"Proverbs 16:9": {
+"history": "This proverb is about human planning and divine direction.",
+"theology": "The heart of man plans his way, but the Lord establishes his steps. We plan, and God directs.",
+"application": "Make your plans and hold them open to the Lord's direction."
+},
+"Proverbs 28:13": {
+"history": "This proverb is about the consequences of hiding sin versus confessing.",
+"theology": "Whoever conceals transgressions will not prosper, but whoever confesses and forsakes them will find mercy. Honesty before God leads to mercy.",
+"application": "Confess something you have been hiding and turn from it."
+},
+"Proverbs 12:15": {
+"history": "This proverb contrasts the fool and the wise.",
+"theology": "The way of a fool is right in his own eyes, but a wise man listens to advice. Teachability is a mark of wisdom.",
+"application": "Ask for feedback and listen without defending yourself."
+},
+"Proverbs 16:24": {
+"history": "This proverb is about the effect of kind speech.",
+"theology": "Gracious words are like a honeycomb, sweetness to the soul and health to the body. Kind words bring real healing.",
+"application": "Say something kind and gracious to someone who needs it."
+},
+"Proverbs 17:22": {
+"history": "This proverb is about the connection between attitude and health.",
+"theology": "A joyful heart is good medicine, but a crushed spirit dries up the bones. Our inner state affects our well-being.",
+"application": "Do something today that brings joy to your heart and to others."
+},
+"Proverbs 20:7": {
+"history": "This proverb reflects on the influence of a parent's character on children.",
+"theology": "The righteous who walks in his integrity, blessed are his children after him. A parent's integrity leaves a legacy.",
+"application": "Live with integrity in front of those who are watching you."
+},
+"Proverbs 24:3-4": {
+"history": "This proverb uses the image of building a house as a picture of life.",
+"theology": "A house is built by wisdom and established by understanding, and by knowledge its rooms are filled with precious treasures. Wisdom builds lasting value.",
+"application": "Invest in wisdom, knowledge, and understanding in your home life."
+},
+"Ephesians 2:8": {
+"history": "Paul writes to Gentile believers in Ephesus, reminding them that they were once spiritually dead and outside God's covenant people.",
+"theology": "Salvation is by grace through faith, and even the faith is not something to boast about. It is entirely a gift of God.",
+"application": "Let go of any pride or guilt that depends on your performance and rest in grace."
+},
+"Romans 3:23-24": {
+"history": "Paul has argued that both Jews and Gentiles are under sin. He now states the problem and the answer together.",
+"theology": "All have sinned and fall short of God's glory, and all are justified freely by his grace through the redemption in Christ Jesus. Justification is a legal declaration, given as a gift.",
+"application": "Thank God that the ground is level and that grace is offered to everyone, including you."
+},
+"Romans 6:23": {
+"history": "Paul contrasts slavery to sin with slavery to God as he explains how believers should live.",
+"theology": "The wages of sin is death, but the free gift of God is eternal life in Christ Jesus our Lord. Wages are earned; a gift is not.",
+"application": "Receive the gift of eternal life with gratitude and not as a reward you have earned."
+},
+"John 8:36": {
+"history": "Jesus is in a heated conversation with people who claim they have never been slaves to anyone.",
+"theology": "The Son makes people truly free. Freedom from sin's slavery cannot be achieved by ancestry or effort, only through him.",
+"application": "Bring a habit or pattern that enslaves you to Jesus and ask him for freedom."
+},
+"Galatians 5:1": {
+"history": "Paul writes to churches being pressured to add Jewish law-keeping to faith in Christ.",
+"theology": "Christ has set believers free for freedom. They should not submit again to a yoke of slavery by relying on rules for acceptance.",
+"application": "Resist any teaching that makes your standing with God depend on your religious performance."
+},
+"Romans 8:1": {
+"history": "This is the opening of Romans 8, following Paul's honest description of his struggle with sin in chapter 7.",
+"theology": "There is no condemnation for those who are in Christ Jesus. The verdict has been settled and does not depend on how we feel.",
+"application": "When guilt accuses you, answer with the truth that there is no condemnation in Christ."
+},
+"Titus 3:5": {
+"history": "Paul writes to Titus about the change that God's kindness brings after contrasting believers' former lives.",
+"theology": "God saved us not because of works done in righteousness but according to his mercy, through the washing of rebirth and renewal by the Holy Spirit.",
+"application": "Remember that your salvation came from mercy and let that make you merciful."
+},
+"Ephesians 1:7": {
+"history": "Paul praises God for spiritual blessings in Christ, including redemption.",
+"theology": "In Christ we have redemption through his blood, the forgiveness of our trespasses, according to the riches of his grace. Forgiveness cost Christ his life.",
+"application": "Receive forgiveness as something paid for in full and live in that freedom."
+},
+"1 John 1:9": {
+"history": "John writes to Christians about walking in the light and being honest about sin.",
+"theology": "If we confess our sins, he is faithful and just to forgive us and cleanse us from all unrighteousness. Confession relies on God's character.",
+"application": "Confess a specific sin to God today and receive his forgiveness."
+},
+"Psalms 103:12": {
+"history": "David praises God for forgiveness, which is one of the benefits listed in the psalm.",
+"theology": "As far as the east is from the west, so far has he removed our transgressions from us. Forgiven sin is not stored up against us.",
+"application": "Stop rehearsing sins God has already removed and treat them as forgiven."
+},
+"Isaiah 1:18": {
+"history": "God addresses Judah's hypocritical religion and invites them to settle their case with him.",
+"theology": "Though your sins are like scarlet, they shall be as white as snow. God offers cleansing that reverses what looks permanent.",
+"application": "Come to God honestly about your sin and accept the cleansing he offers."
+},
+"Micah 7:18-19": {
+"history": "Micah closes his book with praise to God for pardoning sin and keeping his promises to Israel.",
+"theology": "Who is a God like you, pardoning iniquity and delighting in steadfast love? He treads sins underfoot and casts them into the depths of the sea.",
+"application": "Praise God for his willingness to forgive and for his delight in mercy."
+},
+"Acts 4:12": {
+"history": "Peter speaks to the Jewish leaders after a lame man was healed in Jesus' name.",
+"theology": "There is salvation in no one else, for there is no other name under heaven by which we must be saved. Salvation is found only in Jesus.",
+"application": "Speak gently and boldly about Jesus when you have an opportunity."
+},
+"John 14:6": {
+"history": "Jesus tells his disciples he is going to prepare a place for them. Thomas asks how they can know the way.",
+"theology": "Jesus is the way, the truth, and the life, and no one comes to the Father except through him. He is the path, not just a guide.",
+"application": "Come to the Father through Jesus alone, without bringing anything else to earn access."
+},
+"John 1:12": {
+"history": "John's Gospel opens by explaining that the Word came into the world and was not received by many.",
+"theology": "To all who receive him, who believe in his name, he gave the right to become children of God. Sonship is received, not inherited.",
+"application": "Receive Christ as someone who has been given the right to be a child of God."
+},
+"Galatians 2:20": {
+"history": "Paul explains how his life changed after he met Christ, in the middle of his argument against legalism.",
+"theology": "I have been crucified with Christ, and it is no longer I who live but Christ who lives in me. The Christian life is lived by faith in the Son of God who loved me.",
+"application": "Ask whether your daily choices reflect Christ living in you."
+},
+"1 Peter 2:9": {
+"history": "Peter writes to exiles in Asia Minor, using titles once given to Israel for the church.",
+"theology": "Believers are a chosen race, royal priesthood, holy nation, and people for God's possession, so that they may proclaim his excellencies.",
+"application": "Remember that your identity is given by God and has a purpose: to point to him."
+},
+"Romans 8:15-16": {
+"history": "Paul contrasts the Spirit of slavery with the Spirit of adoption.",
+"theology": "Believers cry Abba, Father, and the Spirit himself bears witness with our spirit that we are children of God. God is approached with the intimacy of a child.",
+"application": "Pray to God as a child to a loving Father and not as a servant afraid of rejection."
+},
+"2 Corinthians 5:21": {
+"history": "Paul explains the message of reconciliation that he has been given to share.",
+"theology": "For our sake God made him to be sin who knew no sin, so that in him we might become the righteousness of God. This is the great exchange.",
+"application": "Think about what Christ took on himself and what he gave you in return."
+},
+"Colossians 2:6-7": {
+"history": "Paul writes to a church tempted by empty philosophy and human tradition.",
+"theology": "As you received Christ Jesus the Lord, so walk in him, rooted and built up in him, established in the faith, abounding in thanksgiving. The Christian life continues as it began, by faith.",
+"application": "Walk with Christ today the same way you first trusted him: by depending on him."
+},
+"Psalms 139:14": {
+"history": "David marvels at the way God knows and shapes each person before birth.",
+"theology": "I praise you, for I am fearfully and wonderfully made. Each person is a deliberate work of God.",
+"application": "Thank God for how he made you instead of criticizing yourself."
+},
+"Jeremiah 1:5": {
+"history": "God calls Jeremiah to be a prophet when Jeremiah is a young man and feels unqualified.",
+"theology": "Before I formed you in the womb I knew you, and before you were born I consecrated you. God's purpose for a life begins before the person knows it.",
+"application": "Trust that God had a purpose for you before you knew him."
+},
+"Ephesians 2:10": {
+"history": "Paul follows his statement that salvation is by grace with a statement about purpose.",
+"theology": "We are God's workmanship, created in Christ Jesus for good works, which God prepared beforehand that we should walk in them. Good works result from salvation, not the reason for it.",
+"application": "Look for one good work that God has placed in front of you today."
+},
+"1 John 3:1": {
+"history": "John marvels at the love of God in making believers his children.",
+"theology": "See what kind of love the Father has given us, that we should be called children of God, and so we are. The identity is a present reality.",
+"application": "Pause and let the fact that you are God's child sink in."
+},
+"Romans 5:1": {
+"history": "Paul begins a section on the results of justification after arguing that Abraham was justified by faith.",
+"theology": "Since we have been justified by faith, we have peace with God through our Lord Jesus Christ. The hostility is over.",
+"application": "Rest in the fact that your relationship with God is settled."
+},
+"Hebrews 4:16": {
+"history": "The author has described Jesus as a great high priest who sympathizes with human weakness.",
+"theology": "Let us draw near to the throne of grace with confidence so that we may receive mercy and find grace to help in time of need. The throne is open to us because of Jesus.",
+"application": "Come to God boldly with your need today instead of staying away out of shame."
+},
+"John 10:10": {
+"history": "Jesus describes himself as the good shepherd and contrasts himself with thieves and hired hands.",
+"theology": "The thief comes only to steal, kill, and destroy, but Jesus came that they may have life and have it abundantly. Abundant life is richness of life in him.",
+"application": "Ask Jesus where you are settling for less than the full life he offers."
+},
+"John 3:17": {
+"history": "This verse follows John 3:16 in Jesus' conversation with Nicodemus.",
+"theology": "God did not send his Son into the world to condemn the world, but that the world might be saved through him. The mission of Jesus was rescue.",
+"application": "Approach others with the saving purpose of Jesus and not with a spirit of condemnation."
+},
+"Isaiah 53:5": {
+"history": "Isaiah describes a suffering servant whose pain brings healing to others. Christians see this as pointing to Jesus.",
+"theology": "He was pierced for our transgressions and crushed for our iniquities, and by his wounds we are healed. His suffering was on our behalf.",
+"application": "Be grateful today for what Jesus endured for you."
+},
+"1 Peter 2:24": {
+"history": "Peter urges suffering believers to follow the example of Christ, who suffered without retaliating.",
+"theology": "He himself bore our sins in his body on the tree so that we might die to sin and live to righteousness. By his wounds you have been healed.",
+"application": "Let Christ's sacrifice motivate you to turn away from a sin that clings to you."
+},
+"Psalms 51:10": {
+"history": "David prays this after the prophet Nathan confronted him about his sin with Bathsheba.",
+"theology": "Create in me a clean heart, O God, and renew a right spirit within me. Only God can make a heart clean.",
+"application": "Ask God honestly for a new heart and invite him to deal with what is wrong."
+},
+"Psalms 100:4": {
+"history": "This short psalm is a call to worship, likely sung as pilgrims entered the temple courts.",
+"theology": "Enter his gates with thanksgiving and his courts with praise. Thanksgiving is the way into God's presence.",
+"application": "Begin your prayer with thanksgiving before asking for anything."
+},
+"1 Thessalonians 5:16-18": {
+"history": "Paul gives short commands at the close of a letter to a young church facing persecution.",
+"theology": "Rejoice always, pray without ceasing, give thanks in all circumstances, for this is God's will for you in Christ Jesus. Gratitude is a command that applies to every circumstance.",
+"application": "Practice gratitude in a circumstance where it is hard to feel thankful."
+},
+"Psalms 107:1": {
+"history": "This psalm opens a collection of stories of people God rescued from various troubles.",
+"theology": "Give thanks to the Lord, for he is good, and his steadfast love endures forever. The refrain turns individual rescues into a shared testimony.",
+"application": "Say aloud what God has done for you and tell it to someone."
+},
+"Psalms 95:1-2": {
+"history": "This psalm is an invitation to worship that moves from joyful praise to humble reverence.",
+"theology": "Let us sing to the Lord and make a joyful noise to the rock of our salvation. Worship begins with coming into his presence with thanks.",
+"application": "Sing or play a song of praise today."
+},
+"Colossians 4:2": {
+"history": "Paul ends his letter to the Colossians with a few commands about prayer.",
+"theology": "Continue steadfastly in prayer, being watchful in it with thanksgiving. Prayer requires persistence and attention.",
+"application": "Set a time to pray regularly and keep to it."
+},
+"Matthew 7:7": {
+"history": "Jesus teaches about prayer in the Sermon on the Mount.",
+"theology": "Ask, and it will be given to you; seek, and you will find; knock, and it will be opened to you. The verbs are ongoing: keep asking, keep seeking, keep knocking.",
+"application": "Keep praying about a request that you have been tempted to give up on."
+},
+"Jeremiah 33:3": {
+"history": "God speaks to Jeremiah while he is imprisoned during the siege of Jerusalem.",
+"theology": "Call to me and I will answer you and tell you great and hidden things that you have not known. God invites people to ask and promises to reveal.",
+"application": "Ask God to show you something you do not yet understand."
+},
+"1 John 5:14": {
+"history": "John writes about the confidence that believers can have in prayer.",
+"theology": "If we ask anything according to his will, he hears us. Confidence in prayer rests on aligning requests with what God wants.",
+"application": "Ask yourself whether your prayers align with God's will and pray accordingly."
+},
+"James 5:16": {
+"history": "James ends his letter with instructions on prayer for the sick and confession of sins.",
+"theology": "Confess your sins to one another and pray for one another that you may be healed. The prayer of a righteous person has great power.",
+"application": "Share a struggle with a trusted believer and pray for each other."
+},
+"Matthew 6:9-10": {
+"history": "Jesus teaches the Lord's Prayer as part of his instruction on prayer in the Sermon on the Mount.",
+"theology": "Our Father in heaven, hallowed be your name, your kingdom come, your will be done on earth as it is in heaven. Prayer begins with God's honor and purposes, not our wishes.",
+"application": "Begin your prayers by honoring God's name and asking for his kingdom."
+},
+"Psalms 145:3": {
+"history": "This is David's song of praise, an acrostic poem about the greatness of God.",
+"theology": "Great is the Lord and greatly to be praised, and his greatness is unsearchable. No one can fully measure God.",
+"application": "Spend time praising God for his greatness without asking for anything."
+},
+"Psalms 150:6": {
+"history": "This is the final psalm of the Psalter, a call for everything to praise God.",
+"theology": "Let everything that has breath praise the Lord. Praise is the purpose of everything living.",
+"application": "Praise God today with your breath, in song, speech, or silence."
+},
+"Psalms 34:1": {
+"history": "The title connects this psalm to David's escape from Abimelech, after he had pretended to be insane.",
+"theology": "I will bless the Lord at all times, and his praise will always be on my lips. Praise is a decision that continues in hard times.",
+"application": "Choose to praise God today even if circumstances are hard."
+},
+"Hebrews 13:15": {
+"history": "The author calls believers to a life of worship that replaces the old sacrificial system.",
+"theology": "Through Jesus let us continually offer a sacrifice of praise to God, the fruit of lips that acknowledge his name. Praise is a sacrifice because it costs something.",
+"application": "Offer praise to God today even when you do not feel like it."
+},
+"Psalms 103:1-2": {
+"history": "David commands his own soul to bless the Lord and not forget his benefits.",
+"theology": "Bless the Lord, O my soul, and forget not all his benefits. Remembering what God has done guards against ingratitude.",
+"application": "List some of God's benefits to you and thank him for each."
+},
+"Psalms 19:14": {
+"history": "David concludes a psalm about God's glory in creation and in his law with a prayer.",
+"theology": "Let the words of my mouth and the meditation of my heart be acceptable in your sight, O Lord, my rock and my redeemer. Speech and thought are both brought before God.",
+"application": "Pray this verse before you speak or write something important today."
+},
+"Psalms 9:1": {
+"history": "David begins a psalm of thanksgiving after God defeated his enemies.",
+"theology": "I will give thanks to the Lord with my whole heart and will recount all of your wonderful deeds. Thanks involves telling what God has done.",
+"application": "Tell someone about a wonderful thing God has done in your life."
+},
+"Psalms 96:1-2": {
+"history": "This psalm is associated with the occasion when the ark was brought to Jerusalem and invites all the earth to worship.",
+"theology": "Sing to the Lord a new song and bless his name. Praise for God's salvation should be proclaimed day after day.",
+"application": "Learn or write something new to praise God with this week."
+},
+"Colossians 3:17": {
+"history": "Paul sums up Christian living in the second half of Colossians with a broad principle.",
+"theology": "Whatever you do, in word or deed, do everything in the name of the Lord Jesus, giving thanks to God the Father through him. Every part of life is under Christ.",
+"application": "Do something ordinary today deliberately in Jesus' name, with thanks."
+},
+"Psalms 118:1": {
+"history": "This is a psalm of thanksgiving that begins and ends with the same call.",
+"theology": "Give thanks to the Lord, for he is good, for his steadfast love endures forever. God's goodness and love are the reasons for thanks.",
+"application": "Give thanks to God for his goodness today, simply because he is good."
+},
+"Isaiah 6:3": {
+"history": "Isaiah sees the Lord in the temple in the year King Uzziah died, with seraphim calling to one another.",
+"theology": "Holy, holy, holy is the Lord of hosts, and the whole earth is full of his glory. The threefold holiness stresses how completely God is set apart.",
+"application": "Take time to marvel at God's holiness before you pray about anything else."
+},
+"Revelation 4:11": {
+"history": "John sees a vision of heavenly worship around God's throne.",
+"theology": "Worthy are you, our Lord and God, to receive glory and honor and power, for you created all things. Worship is based on God's role as creator.",
+"application": "Remember that God made all things and worship him for it."
+},
+"Psalms 8:3-4": {
+"history": "David looks at the night sky and is amazed that God cares for people.",
+"theology": "When I look at your heavens, what is man that you are mindful of him? The contrast between the vast sky and small humans shows the wonder of God's care.",
+"application": "Look at the sky tonight and thank God for caring about you."
+},
+"Psalms 147:3": {
+"history": "This psalm praises God for rebuilding Jerusalem and caring for the broken.",
+"theology": "He heals the brokenhearted and binds up their wounds. God's greatness includes tender care for the hurting.",
+"application": "Bring your wounds to God and offer comfort to someone who is hurting."
+},
+"Luke 18:1": {
+"history": "Jesus tells the parable of the persistent widow to teach his disciples about prayer.",
+"theology": "They ought always to pray and not lose heart. Persistence in prayer comes from confidence in a God who is more just than the unjust judge.",
+"application": "Do not stop praying about something important just because it is taking time."
+},
+"Philippians 1:3-4": {
+"history": "Paul begins his letter to the Philippians from prison with thanks for their partnership.",
+"theology": "I thank my God in all my remembrance of you, always in every prayer of mine for you all making my prayer with joy. Gratitude and intercession belong together.",
+"application": "Thank God for someone and tell that person."
+},
+"Ephesians 5:19-20": {
+"history": "Paul urges the Ephesians to be filled with the Spirit and shows what that looks like in community.",
+"theology": "Address one another in psalms and hymns and spiritual songs, singing and making melody to the Lord with your heart, giving thanks always and for everything. Worship is shared and constant.",
+"application": "Sing with others or encourage someone with a verse today."
+},
+"Psalms 66:1-2": {
+"history": "This psalm calls the whole earth to praise God for his mighty works.",
+"theology": "Shout for joy to God, all the earth, sing the glory of his name, make his praise glorious. Praise is meant to be loud and joyful.",
+"application": "Let your praise be joyful and open today and not just private."
+},
+"Daniel 2:20": {
+"history": "Daniel praises God after God revealed King Nebuchadnezzar's dream to him in a night vision.",
+"theology": "Blessed be the name of God forever and ever, to whom belong wisdom and might. God controls both knowledge and power.",
+"application": "Praise God for his wisdom and power in a situation where you feel uncertain."
+},
+"Psalms 113:3": {
+"history": "This psalm opens a group of psalms sung at Passover and praises God as exalted over all nations.",
+"theology": "From the rising of the sun to its setting, the name of the Lord is to be praised. The praise of God is universal and constant.",
+"application": "Praise God from the moment you wake until the moment you sleep."
+},
+"Psalms 145:18": {
+"history": "David writes in his final psalm of praise about God's nearness.",
+"theology": "The Lord is near to all who call on him, to all who call on him in truth. God is close to people who sincerely seek him.",
+"application": "Call on God honestly today and trust that he is near."
+},
+"Galatians 6:9": {
+"history": "Paul closes his letter to the Galatians with practical instructions about living by the Spirit, including doing good to everyone.",
+"theology": "Weariness in doing good is real, but there will be a harvest at the proper time if we do not give up. God's timing is part of the promise.",
+"application": "Keep doing a good thing that seems to be bearing no fruit and trust God with the timing."
+},
+"Micah 6:8": {
+"history": "Micah confronted eighth-century Judah, where ritual religion had been combined with injustice, and God brings a charge against his people.",
+"theology": "What the Lord requires is to do justice, love kindness, and walk humbly with your God. True religion shows up in how we treat others and in humility before God.",
+"application": "Choose one concrete act of justice or kindness today and do it humbly."
+},
+"James 1:2": {
+"history": "James writes to Jewish Christians scattered by persecution and begins by addressing their trials.",
+"theology": "Count it all joy when you meet trials of various kinds, because testing of faith produces steadfastness. Joy comes from knowing what trials produce, not from enjoying the pain.",
+"application": "Look at a difficulty today as something God is using to build endurance in you."
+},
+"James 1:22": {
+"history": "James moves from listening to Scripture to living it out.",
+"theology": "Be doers of the word and not hearers only, deceiving yourselves. Hearing without doing is self-deception.",
+"application": "Take one thing you have heard from Scripture and act on it today."
+},
+"Matthew 5:16": {
+"history": "Jesus tells his followers they are the light of the world in the Sermon on the Mount.",
+"theology": "Let your light shine before others so that they may see your good works and give glory to your Father. Good deeds should point people to God, not to us.",
+"application": "Do a good deed today that makes God look good rather than yourself."
+},
+"Matthew 5:3": {
+"history": "This is the first Beatitude, opening the Sermon on the Mount.",
+"theology": "Blessed are the poor in spirit, for theirs is the kingdom of heaven. God's kingdom belongs to those who recognize their need of him.",
+"application": "Admit your need for God today instead of presenting yourself as self-sufficient."
+},
+"Matthew 5:6": {
+"history": "This is one of the Beatitudes in the Sermon on the Mount.",
+"theology": "Blessed are those who hunger and thirst for righteousness, for they shall be satisfied. Real hunger for God's righteousness is met by God himself.",
+"application": "Ask yourself what you are hungry for and direct that hunger toward righteousness."
+},
+"Matthew 5:9": {
+"history": "This is another of the Beatitudes in the Sermon on the Mount.",
+"theology": "Blessed are the peacemakers, for they shall be called sons of God. Peacemakers actively work for reconciliation and reflect their Father's character.",
+"application": "Take a step toward reconciliation with someone you are at odds with."
+},
+"Luke 6:31": {
+"history": "Jesus teaches this in the Sermon on the Plain, which also tells believers to love their enemies.",
+"theology": "Do to others as you would have them do to you. This summary of the law sets an active standard, not merely avoiding harm.",
+"application": "Treat someone today the way you would want to be treated in their position."
+},
+"Romans 12:18": {
+"history": "Paul gives instructions on how to treat enemies and those who wrong us.",
+"theology": "If possible, so far as it depends on you, live peaceably with all. We are responsible for our part, even if others refuse peace.",
+"application": "Do what you can to make peace with someone and leave the rest to God."
+},
+"Ephesians 4:32": {
+"history": "Paul gives practical instructions for the Ephesian church to put away bitterness and anger.",
+"theology": "Be kind to one another, tenderhearted, forgiving one another, as God in Christ forgave you. Our forgiveness of others is modeled on God's forgiveness of us.",
+"application": "Forgive someone today as God forgave you."
+},
+"Colossians 3:12": {
+"history": "Paul tells believers to put on a new wardrobe of Christlike qualities.",
+"theology": "As God's chosen ones, holy and beloved, put on compassion, kindness, humility, meekness, and patience. Identity comes first, then character.",
+"application": "Pick one of these five qualities and put it on deliberately today."
+},
+"Philippians 2:3-4": {
+"history": "Paul urges the Philippians to be united, then points to Christ's humility.",
+"theology": "Do nothing from selfish ambition or conceit, but in humility count others more significant than yourselves. Look to the interests of others, not only your own.",
+"application": "Listen to someone today and put their interests first."
+},
+"Philippians 2:14-15": {
+"history": "Paul continues his instructions for living in a way that suits the gospel.",
+"theology": "Do all things without grumbling or disputing, that you may be blameless and innocent, shining like lights in the world. Attitude shapes witness.",
+"application": "Go a day without complaining and notice how that affects those around you."
+},
+"Galatians 6:2": {
+"history": "Paul addresses restoring those caught in sin and caring for one another.",
+"theology": "Bear one another's burdens and so fulfill the law of Christ. Love in practice means sharing the weight.",
+"application": "Ask someone what burden they are carrying and help carry it."
+},
+"Hebrews 13:16": {
+"history": "The author gives closing instructions about how believers should live.",
+"theology": "Do not neglect to do good and to share what you have, for such sacrifices are pleasing to God. Generosity is a form of worship.",
+"application": "Share something you have with someone who needs it."
+},
+"1 Timothy 4:12": {
+"history": "Paul advises Timothy, a young leader, on how to handle people who looked down on him.",
+"theology": "Do not let anyone despise you for your youth, but set an example in speech, conduct, love, faith, and purity. Character earns respect.",
+"application": "Lead by example in one area where others are watching you."
+},
+"Titus 2:7-8": {
+"history": "Paul tells Titus to teach sound doctrine and model a good life in the churches of Crete.",
+"theology": "Show yourself in all respects to be a model of good works, with integrity and dignity in teaching, so that opponents will have nothing evil to say. Life and teaching should match.",
+"application": "Check that your actions match what you say you believe."
+},
+"James 4:10": {
+"history": "James confronts pride and quarrels among believers.",
+"theology": "Humble yourselves before the Lord, and he will exalt you. God lifts up those who lower themselves, and he opposes the proud.",
+"application": "Choose to humble yourself in a conflict and leave your reputation with God."
+},
+"1 Peter 3:15": {
+"history": "Peter writes to Christians who are suffering for their faith and encourages them to be ready to explain it.",
+"theology": "In your hearts honor Christ the Lord as holy, always being prepared to make a defense with gentleness and respect to anyone who asks about your hope.",
+"application": "Think about how you would explain your hope in Christ to a friend."
+},
+"Matthew 20:26-28": {
+"history": "Jesus responds to the request of James and John for places of honor.",
+"theology": "Whoever would be great among you must be your servant, just as the Son of Man came not to be served but to serve and give his life as a ransom for many. Greatness means service.",
+"application": "Serve someone today without expecting recognition."
+},
+"John 13:14-15": {
+"history": "Jesus has just washed his disciples' feet, which was the task of a servant.",
+"theology": "If I, your Lord and Teacher, have washed your feet, you also ought to wash one another's feet. Jesus gave an example of humble service.",
+"application": "Find a humble task to do for someone else today."
+},
+"Proverbs 11:25": {
+"history": "This proverb is about the effects of generosity.",
+"theology": "Whoever brings blessing will be enriched, and one who waters will himself be watered. Generous people are themselves refreshed.",
+"application": "Give something away today and notice how it affects you."
+},
+"2 Corinthians 9:7": {
+"history": "Paul is encouraging the Corinthians to follow through on their offering for the believers in Jerusalem.",
+"theology": "Each person should give as he has decided in his heart, not reluctantly or under compulsion, for God loves a cheerful giver. The attitude of giving matters.",
+"application": "Give today with a glad heart, or wait to give until you can."
+},
+"Luke 6:38": {
+"history": "Jesus teaches about generosity and not judging in the Sermon on the Plain.",
+"theology": "Give, and it will be given to you, a good measure, pressed down, shaken together, running over. God is more generous than we are.",
+"application": "Be generous without calculating what you will get back."
+},
+"Acts 20:35": {
+"history": "Paul gives his farewell address to the Ephesian elders and quotes a saying of Jesus not found in the Gospels.",
+"theology": "It is more blessed to give than to receive. Giving brings a deeper joy than receiving.",
+"application": "Look for a way to give today and notice the joy it brings."
+},
+"1 John 3:17": {
+"history": "John gives a test of genuine love after describing Christ's sacrifice.",
+"theology": "If anyone has the world's goods and sees his brother in need, yet closes his heart against him, how does God's love abide in him? Love shows up in practical help.",
+"application": "Meet a real need that you know about instead of closing your heart."
+},
+"Matthew 25:40": {
+"history": "Jesus tells the parable of the sheep and goats about the final judgment.",
+"theology": "Whatever you did for one of the least of these brothers of mine, you did for me. Serving the needy is serving Christ.",
+"application": "Serve someone in need today as if you were serving Jesus."
+},
+"Isaiah 58:10": {
+"history": "Isaiah rebukes Israel for fasting while ignoring injustice and shows what true fasting is.",
+"theology": "If you pour yourself out for the hungry and satisfy the needs of the afflicted, your light will rise in the darkness. Compassion brings light.",
+"application": "Give your time or resources to someone in need today."
+},
+"James 2:17": {
+"history": "James argues that real faith is shown by what it does.",
+"theology": "Faith by itself, if it does not have works, is dead. Faith and action go together.",
+"application": "Show your faith through one action today."
+},
+"2 Timothy 3:16-17": {
+"history": "Paul writes to Timothy near the end of his life and tells him to continue in what he has learned from the Scriptures.",
+"theology": "All Scripture is breathed out by God and profitable for teaching, reproof, correction, and training in righteousness, so that the man of God may be complete and equipped for every good work.",
+"application": "Read Scripture today expecting that it will teach, correct, and equip you."
+},
+"Hebrews 4:12": {
+"history": "The author warns believers about unbelief and the seriousness of God's word.",
+"theology": "The word of God is living and active, sharper than any two-edged sword, and discerns the thoughts and intentions of the heart. Scripture reads us as we read it.",
+"application": "Ask God to use his word to examine your heart today."
+},
+"Joshua 1:8": {
+"history": "God commissions Joshua and tells him how to succeed in leading Israel.",
+"theology": "Do not let the Book of the Law depart from your mouth, but meditate on it day and night, so that you may be careful to do everything written in it. Success is tied to faithfulness to God's word.",
+"application": "Meditate on a passage of Scripture today by repeating it to yourself."
+},
+"Psalms 1:1-2": {
+"history": "The Psalter begins with a contrast between two ways of life.",
+"theology": "Blessed is the one who delights in the law of the Lord and meditates on it day and night. Delight in God's word is the root of a stable life.",
+"application": "Make God's word a delight and not just a duty today."
+},
+"Matthew 4:4": {
+"history": "Jesus responds to Satan's temptation in the wilderness by quoting Deuteronomy 8:3.",
+"theology": "Man shall not live by bread alone, but by every word that comes from the mouth of God. Spiritual food is as essential as physical food.",
+"application": "Feed on God's word today before you feed on anything else."
+},
+"John 17:17": {
+"history": "This comes from Jesus' prayer for his disciples on the night before his crucifixion.",
+"theology": "Sanctify them in the truth; your word is truth. God's word is the means by which believers are set apart for him.",
+"application": "Let God's word shape and set you apart today."
+},
+"Isaiah 55:11": {
+"history": "Isaiah compares God's word to rain and snow that water the earth and make it fruitful.",
+"theology": "My word that goes out from my mouth shall not return to me empty, but it shall accomplish that which I purpose. God's word always achieves what he intends.",
+"application": "Trust that God's word is at work even when you cannot see the results."
+},
+"Psalms 119:9": {
+"history": "The psalmist asks how a young person can stay on the right path.",
+"theology": "By guarding it according to your word. Scripture gives a young person a way to stay clean.",
+"application": "Use Scripture to guard your own life and that of the young people around you."
+},
+"Psalms 19:7": {
+"history": "David praises God's law after celebrating God's glory in creation.",
+"theology": "The law of the Lord is perfect, reviving the soul, and the testimony of the Lord is sure, making wise the simple. God's word restores and instructs.",
+"application": "Let Scripture revive your soul today when you feel tired."
+},
+"John 8:31-32": {
+"history": "Jesus speaks to Jews who had believed in him and tells them what discipleship requires.",
+"theology": "If you abide in my word, you are truly my disciples, and you will know the truth, and the truth will set you free. Freedom comes from remaining in his word.",
+"application": "Stay in Scripture consistently and let truth free you from a lie you believe."
+},
+"Psalms 119:130": {
+"history": "The psalmist reflects on the effect of God's word on a person who is willing to learn.",
+"theology": "The unfolding of your words gives light, and it imparts understanding to the simple. God's word brings clarity even to those without much learning.",
+"application": "Come to Scripture humbly and ask God to give you understanding."
+},
+"Romans 15:4": {
+"history": "Paul explains why the Old Testament matters to Christians.",
+"theology": "Whatever was written in former days was written for our instruction, that through endurance and the encouragement of the Scriptures we might have hope. Scripture gives endurance and hope.",
+"application": "Read an Old Testament passage today looking for encouragement."
+},
+"Colossians 3:16": {
+"history": "Paul instructs the Colossians about their life together as believers.",
+"theology": "Let the word of Christ dwell in you richly, teaching and admonishing one another in all wisdom, with gratitude in your hearts to God. God's word is meant to be shared and sung in community.",
+"application": "Share a verse or song with someone today."
+},
+"1 Peter 2:2": {
+"history": "Peter tells believers to put away malice and deceit and to long for spiritual nourishment.",
+"theology": "Like newborn infants, long for the pure spiritual milk, that by it you may grow up into salvation. Growth requires a hunger for God's word.",
+"application": "Notice your appetite for God's word and ask him to increase it."
+},
+"Jeremiah 15:16": {
+"history": "Jeremiah speaks to God in the midst of persecution because of his message.",
+"theology": "Your words were found, and I ate them, and your words became to me a joy and the delight of my heart. God's word is received and enjoyed as food.",
+"application": "Take in God's word slowly today, as if you were savoring it."
+},
+"Luke 11:28": {
+"history": "Jesus responds to a woman who praised his mother.",
+"theology": "Blessed rather are those who hear the word of God and keep it. Obedience brings more blessing than admiration.",
+"application": "Obey a command from Scripture that you have been putting off."
+},
+"Deuteronomy 6:5-6": {
+"history": "Moses gives Israel the Shema, the central confession of their faith, before they enter the promised land.",
+"theology": "You shall love the Lord your God with all your heart and with all your soul and with all your might. These words shall be on your heart. Love for God and God's word are meant to be internalized.",
+"application": "Love God with all that you are today, and let his words rest on your heart."
+},
+"Isaiah 40:8": {
+"history": "Isaiah comforts exiles by contrasting human transience with God's word.",
+"theology": "The grass withers, the flower fades, but the word of our God will stand forever. God's word outlasts everything.",
+"application": "Anchor yourself in God's word when everything around you feels temporary."
+},
+"Psalms 12:6": {
+"history": "David contrasts the lying speech of people with the trustworthiness of God's words.",
+"theology": "The words of the Lord are pure words, like silver refined in a furnace. God's word has been tested and found true.",
+"application": "Rely on God's word more than on human opinion."
+},
+"Proverbs 30:5": {
+"history": "This saying comes from Agur, who was humbled by the greatness of God.",
+"theology": "Every word of God proves true; he is a shield to those who take refuge in him. God's word is reliable and protective.",
+"application": "Take refuge in God's word today when you feel vulnerable."
+},
+"Matthew 24:35": {
+"history": "Jesus teaches his disciples about the end of the age and warns about future events.",
+"theology": "Heaven and earth will pass away, but my words will not pass away. Jesus' words are permanent.",
+"application": "Place more weight on what Jesus says than on what changes in the world around you."
+},
+"2 Peter 1:3": {
+"history": "Peter begins his last letter by reminding believers what God has already given them.",
+"theology": "His divine power has granted to us all things that pertain to life and godliness through the knowledge of him who called us. God supplies what we need for a godly life.",
+"application": "Remember that God has already given you what you need and rely on it."
+},
+"John 15:5": {
+"history": "Jesus tells his disciples the night before his death about the relationship between a vine and its branches.",
+"theology": "I am the vine, you are the branches; whoever abides in me and I in him, he it is that bears much fruit, for apart from me you can do nothing. Fruit comes from connection, not effort.",
+"application": "Stay connected to Jesus through prayer today and let him produce fruit through you."
+},
+"John 15:7": {
+"history": "Jesus continues the teaching about the vine and branches.",
+"theology": "If you abide in me, and my words abide in you, ask whatever you wish, and it will be done for you. Prayer flows from a life shaped by his words.",
+"application": "Let his words shape your requests, and then ask boldly."
+},
+"Galatians 5:16": {
+"history": "Paul contrasts the desires of the flesh and the Spirit in his letter to the Galatians.",
+"theology": "Walk by the Spirit, and you will not gratify the desires of the flesh. Victory over sin comes by walking with the Spirit.",
+"application": "Ask the Spirit to lead you today in a specific area of temptation."
+},
+"Romans 8:5-6": {
+"history": "Paul contrasts living by the flesh with living by the Spirit.",
+"theology": "To set the mind on the flesh is death, but to set the mind on the Spirit is life and peace. What we focus on shapes our direction.",
+"application": "Direct your thoughts toward the Spirit's concerns today."
+},
+"2 Peter 1:5-7": {
+"history": "Peter gives a list of qualities to add to faith.",
+"theology": "Make every effort to supplement your faith with virtue, knowledge, self-control, steadfastness, godliness, brotherly affection, and love. Faith is meant to grow.",
+"application": "Pick one quality from this list to work on this week."
+},
+"Philippians 1:6": {
+"history": "Paul encourages the Philippians that God would continue his work in them.",
+"theology": "He who began a good work in you will bring it to completion at the day of Jesus Christ. God finishes what he starts.",
+"application": "Take heart that God is still working on you and will not give up."
+},
+"Hebrews 5:14": {
+"history": "The author rebukes his readers for being slow to learn and still needing milk.",
+"theology": "Solid food is for the mature, for those who have their powers of discernment trained by constant practice to distinguish good from evil. Maturity comes from practice.",
+"application": "Practice discerning right from wrong today by applying Scripture to a situation."
+},
+"Ephesians 4:15": {
+"history": "Paul describes how the church grows toward maturity.",
+"theology": "Speaking the truth in love, we are to grow up in every way into him who is the head, into Christ. Growth involves truth and love together.",
+"application": "Say something honest to someone in love, or be willing to receive it."
+},
+"1 Corinthians 3:6-7": {
+"history": "Paul addresses divisions in Corinth about which leader to follow.",
+"theology": "I planted, Apollos watered, but God gave the growth. Neither the one who plants nor the one who waters is anything, but only God who gives the growth. God is the source of spiritual growth.",
+"application": "Do your part faithfully and leave the results to God."
+},
+"1 Chronicles 16:34": {
+"history": "David wrote this psalm of thanksgiving for the day the ark of the covenant was brought into Jerusalem. The same refrain appears in Psalms 106, 107, and 136.",
+"theology": "God is good and his steadfast love endures forever. Thanksgiving rests on God's unchanging character, not on how the day went.",
+"application": "Give thanks today for one thing about God's character, apart from anything he has done for you."
+},
+"Psalms 107:8-9": {
+"history": "This psalm tells of people rescued from wandering, imprisonment, illness, and storms, and each story ends with this call to thanks.",
+"theology": "God satisfies the longing soul and fills the hungry with good things. His rescue meets real needs, and it deserves to be recounted.",
+"application": "Thank God for a specific need that he has met in your life."
+},
+"Psalms 136:26": {
+"history": "This is the final verse of a psalm that repeats the refrain of God's steadfast love in every line. It was likely sung back and forth in worship.",
+"theology": "The psalm moves from creation to the Exodus to daily provision and ends by calling people to give thanks to the God of heaven. His love runs through all of it.",
+"application": "Look back over your own story and notice where God's steadfast love has been present."
+},
+"Philippians 4:19": {
+"history": "Paul writes to thank the Philippians for a gift sent to him in prison and assures them that God will provide for them.",
+"theology": "God will supply every need according to his riches in glory in Christ Jesus. The promise is for needs, not for every want, and it is based on God's wealth, not ours.",
+"application": "Trust God to supply your needs today and thank him for the ways he already has."
+},
+"Matthew 6:31-32": {
+"history": "This is part of Jesus' teaching in the Sermon on the Mount about anxiety over daily needs.",
+"theology": "Your heavenly Father knows that you need food, drink, and clothing. Worry treats God like a stranger, but he knows our needs.",
+"application": "Replace one worry about provision with a statement of trust that the Father knows."
+},
+"Psalms 34:10": {
+"history": "David wrote this after his escape from Abimelech, when God protected him during a dangerous situation.",
+"theology": "Those who seek the Lord lack no good thing. Seeking God is the best protection against want.",
+"application": "Seek God first today and notice what you truly need."
+},
+"Psalms 37:25": {
+"history": "David reflects as an old man on what he has seen over a lifetime.",
+"theology": "He has not seen the righteous forsaken or their children begging for bread. God's faithfulness across a lifetime is an encouragement.",
+"application": "Take encouragement from the faithfulness of older believers, and ask them to share their stories."
+},
+"Genesis 1:1": {
+"history": "This is the opening verse of the Bible, introducing the account of creation.",
+"theology": "In the beginning God created the heavens and the earth. The universe is not an accident, and everything depends on a personal Creator.",
+"application": "Give thanks today for the world around you as a gift from a creator."
+},
+"Psalms 24:1": {
+"history": "David wrote this psalm, which was probably sung as the ark was brought into Jerusalem.",
+"theology": "The earth is the Lord's and the fullness thereof, the world and those who dwell in it. Everything we have is on loan from God.",
+"application": "Hold your possessions loosely today, remembering they belong to God."
+},
+"Psalms 145:15-16": {
+"history": "This acrostic psalm of David praises God's greatness and goodness to all.",
+"theology": "The eyes of all look to you, and you give them their food in due season. You open your hand and satisfy the desire of every living thing. God's provision is steady and generous.",
+"application": "Pause before a meal and thank God for providing it."
+},
+"Isaiah 46:4": {
+"history": "God speaks through Isaiah to Israel, contrasting himself with idols that must be carried.",
+"theology": "Even to your old age I am he, and to gray hairs I will carry you. I have made, and I will bear. God carries his people from beginning to end.",
+"application": "Trust God to carry you through every stage of life, including the final one."
+},
+"Deuteronomy 8:18": {
+"history": "Moses warns Israel before they enter the promised land that prosperity could make them forget God.",
+"theology": "You shall remember the Lord your God, for it is he who gives you power to get wealth. Gratitude is the safeguard against pride.",
+"application": "Acknowledge God as the source of your abilities and income today."
+},
+"Proverbs 10:22": {
+"history": "This proverb is about the source of true wealth.",
+"theology": "The blessing of the Lord makes rich, and he adds no sorrow with it. God's gifts are not accompanied by the anxieties that accompany wealth gained by other means.",
+"application": "Ask for God's blessing in your work and be content with what he gives."
+},
+"Malachi 3:10": {
+"history": "Malachi addresses Israelites who had stopped bringing the full tithes to the temple.",
+"theology": "Bring the full tithe into the storehouse and test God, who promises to pour out blessing. This promise was made to Israel under the covenant, and it invites trust in God's generosity.",
+"application": "Examine whether you trust God enough to give generously."
+},
+"James 1:17": {
+"history": "James writes to scattered believers about the source of temptation and of good gifts.",
+"theology": "Every good gift and every perfect gift is from above, coming down from the Father of lights, with whom there is no variation or shadow due to change. God's goodness is constant.",
+"application": "Trace one good thing in your life back to God and thank him."
+},
+"2 Corinthians 9:8": {
+"history": "Paul is encouraging the Corinthians to give generously to the church in Jerusalem.",
+"theology": "God is able to make all grace abound to you, so that having all sufficiency in all things at all times, you may abound in every good work. God's provision is given so that we can be generous.",
+"application": "Ask God to give you enough to share with others."
+},
+"Psalms 65:11": {
+"history": "This psalm of David praises God for answering prayer and for giving a good harvest.",
+"theology": "You crown the year with your bounty; your wagon tracks overflow with abundance. God's generosity is visible in the harvest.",
+"application": "Thank God for the abundance in your life as this year draws to a close."
+},
+"Psalms 85:12": {
+"history": "The sons of Korah wrote this psalm asking God to restore the land after judgment.",
+"theology": "The Lord will give what is good, and our land will yield its increase. God's blessing includes both spiritual restoration and material provision.",
+"application": "Pray for your community and country to receive God's blessing."
+},
+"Psalms 116:12-13": {
+"history": "The psalmist responds to God's rescue from death.",
+"theology": "What shall I render to the Lord for all his benefits to me? I will lift up the cup of salvation and call on the name of the Lord. Gratitude responds to grace with worship.",
+"application": "Ask what you can give God in gratitude for his benefits."
+},
+"Psalms 118:29": {
+"history": "This is the closing verse of a psalm of thanksgiving that began with the same words.",
+"theology": "Give thanks to the Lord, for he is good; for his steadfast love endures forever. The psalm ends where it began, with God's goodness.",
+"application": "Begin and end your day with thanks to God for his goodness."
+},
+"Psalms 92:1-2": {
+"history": "This psalm is titled a song for the Sabbath day.",
+"theology": "It is good to give thanks to the Lord, to declare your steadfast love in the morning, and your faithfulness by night. Thanksgiving suits the whole day.",
+"application": "Make a habit of thanking God both morning and evening."
+},
+"Psalms 105:1": {
+"history": "This psalm retells Israel's history as a reason to praise God.",
+"theology": "Give thanks to the Lord; call upon his name; make known his deeds among the peoples. Gratitude is meant to be shared with others.",
+"application": "Tell someone this week about something God has done."
+},
+"Ephesians 1:3": {
+"history": "Paul opens his letter to the Ephesians with a long sentence of praise.",
+"theology": "Blessed be the God and Father of our Lord Jesus Christ, who has blessed us in Christ with every spiritual blessing in the heavenly places. Believers already have every spiritual blessing in Christ.",
+"application": "Thank God for a specific spiritual blessing you have received in Christ."
+},
+"Colossians 2:7": {
+"history": "Paul writes to Colossian believers about continuing in the faith.",
+"theology": "Rooted and built up in him and established in the faith, just as you were taught, abounding in thanksgiving. Gratitude is a sign of a deeply rooted faith.",
+"application": "Let thanksgiving overflow in your prayers today."
+},
+"Hebrews 12:28": {
+"history": "The author is encouraging believers to be faithful in light of the unshakable kingdom they are receiving.",
+"theology": "Since we are receiving a kingdom that cannot be shaken, let us offer to God acceptable worship, with reverence and awe. Gratitude leads to reverence.",
+"application": "Approach worship today with gratitude and awe."
+},
+"Lamentations 3:24": {
+"history": "The writer of Lamentations expresses hope amid the grief over Jerusalem's destruction.",
+"theology": "The Lord is my portion, says my soul, therefore I will hope in him. God himself is enough when everything else is gone.",
+"application": "Tell your soul that God is your portion, especially when something is lost."
+},
+"Numbers 23:19": {
+"history": "Balaam delivers a message from God to Balak, who wanted him to curse Israel.",
+"theology": "God is not a man, that he should lie, or a son of man, that he should change his mind. God keeps his promises.",
+"application": "Trust that God will do what he has said, even when it is delayed."
+},
+"Psalms 145:8-9": {
+"history": "David describes God's character in his psalm of praise, echoing Exodus 34:6.",
+"theology": "The Lord is gracious and merciful, slow to anger and abounding in steadfast love. The Lord is good to all, and his mercy is over all that he has made. God's kindness extends to everyone.",
+"application": "Reflect God's kindness to someone who might not expect it."
+},
+"Exodus 34:6": {
+"history": "God reveals himself to Moses on Mount Sinai after the golden calf incident.",
+"theology": "The Lord, the Lord, a God merciful and gracious, slow to anger, and abounding in steadfast love and faithfulness. This is God's own description of his character, and it is quoted throughout Scripture.",
+"application": "Thank God for how he describes himself, and trust that description today."
+},
+"Psalms 33:4": {
+"history": "This psalm celebrates God's word and his work in creation.",
+"theology": "The word of the Lord is upright, and all his work is done in faithfulness. God's words and actions are consistent and reliable.",
+"application": "Trust God's word today because his work has proven faithful."
+},
+"Isaiah 9:6": {
+"history": "Isaiah speaks to a people under threat from Assyria with a promise of a coming king. Christians read it as pointing to Jesus.",
+"theology": "For to us a child is born, to us a son is given, and the government shall be on his shoulder. His name shall be called Wonderful Counselor, Mighty God, Everlasting Father, Prince of Peace. The child is both fully human and divine.",
+"application": "Give thanks for the child who is also the Prince of Peace and ask him to rule over your worries."
+},
+"Luke 2:10-11": {
+"history": "An angel announces the birth of Jesus to shepherds, who were among the lowest in the social order.",
+"theology": "The angel brings good news of great joy for all the people: a Savior has been born, who is Christ the Lord. The news is first given to ordinary, humble people.",
+"application": "Share the good news of Christmas with someone who needs it."
+},
+"Matthew 1:23": {
+"history": "Matthew quotes Isaiah 7:14 to explain the meaning of Jesus' birth.",
+"theology": "Behold, the virgin shall conceive and bear a son, and they shall call his name Immanuel, which means God with us. God has come to live among people.",
+"application": "Remember that God is with you today, as Jesus came to be Immanuel."
+},
+"John 1:14": {
+"history": "John begins his Gospel by describing the Word who was with God and was God.",
+"theology": "The Word became flesh and dwelt among us, and we have seen his glory, glory as of the only Son from the Father, full of grace and truth. God took on human form.",
+"application": "Reflect on the humility of God becoming a man and thank him."
+},
+"Micah 5:2": {
+"history": "Micah foretells a ruler to come from Bethlehem, a small town in Judah.",
+"theology": "From you, Bethlehem, shall come forth for me one who is to be ruler in Israel, whose coming forth is from of old. The Messiah is born in a humble place yet has origins from eternity.",
+"application": "Notice how God works through small and unexpected places, including in your own life."
+},
+"Isaiah 7:14": {
+"history": "Isaiah gives King Ahaz a sign of God's presence during a political crisis. Matthew later applies the verse to Jesus.",
+"theology": "The virgin shall conceive and bear a son and shall call his name Immanuel. The sign points to God's presence with his people.",
+"application": "Trust that God is with you in a time of crisis and uncertainty."
+},
+"Luke 1:37": {
+"history": "The angel Gabriel tells Mary that she will bear a son, and Mary asks how this can be.",
+"theology": "Nothing will be impossible with God. God can do what humans cannot.",
+"application": "Bring an impossible situation to God and trust that nothing is too hard for him."
+},
+"Luke 1:46-47": {
+"history": "Mary responds to Elizabeth's greeting with a song of praise, often called the Magnificat.",
+"theology": "My soul magnifies the Lord, and my spirit rejoices in God my Savior. Mary's joy is in God's salvation, and her song celebrates his care for the humble.",
+"application": "Let your soul magnify the Lord today, praising him in your own words."
+},
+"Luke 2:14": {
+"history": "After announcing Jesus' birth, the angel is joined by a multitude of the heavenly host.",
+"theology": "Glory to God in the highest, and on earth peace among those with whom he is pleased. The birth of Christ brings glory to God and peace to people.",
+"application": "Pass on God's peace to someone this week."
+},
+"Galatians 4:4-5": {
+"history": "Paul explains God's plan of redemption to the Galatians.",
+"theology": "When the fullness of time had come, God sent forth his Son, born of woman, born under the law, to redeem those who were under the law, so that we might receive adoption as sons. Jesus came at God's chosen time to make us his children.",
+"application": "Thank God for sending Jesus at the right time and for making you a member of his family."
+},
+"Philippians 2:5-7": {
+"history": "Paul uses an early hymn about Christ to encourage humility among the Philippians.",
+"theology": "Though he was in the form of God, Christ did not count equality with God a thing to be grasped, but emptied himself, taking the form of a servant. Jesus gave up the privileges of deity out of love.",
+"application": "Follow Jesus' example by giving up a privilege or right for someone else's sake."
+},
+"Titus 2:11": {
+"history": "Paul writes to Titus about how the grace of God instructs believers to live.",
+"theology": "The grace of God has appeared, bringing salvation for all people. Grace came in a person and is available to everyone.",
+"application": "Share the gift of God's grace with someone who feels unworthy."
+},
+"Isaiah 11:1-2": {
+"history": "Isaiah prophesies a coming king from the line of David after the fall of Judah's leaders.",
+"theology": "A shoot shall come from the stump of Jesse, and the Spirit of the Lord shall rest upon him. God brings new life from what looked like a dead stump.",
+"application": "Trust God to bring new growth from what looks dead in your life."
+},
+"Matthew 2:10-11": {
+"history": "The wise men, who came from the East, find the child Jesus after following a star.",
+"theology": "When they saw the star, they rejoiced exceedingly with great joy. Going into the house, they saw the child with Mary his mother, and they fell down and worshiped him. They gave him gifts and worshiped him.",
+"application": "Give Jesus your best gifts, your time, abilities, and worship."
+},
+"John 1:9": {
+"history": "John writes about Jesus as the light that came into the world.",
+"theology": "The true light, which gives light to everyone, was coming into the world. Jesus is the source of all true light and understanding.",
+"application": "Ask Jesus to illuminate an area of your life that is dark or confusing."
+},
+"Luke 1:78-79": {
+"history": "Zechariah praises God after the birth of his son John, who would prepare the way for Jesus.",
+"theology": "Because of the tender mercy of our God, the sunrise shall visit us from on high to give light to those who sit in darkness and in the shadow of death, to guide our feet into the way of peace. Jesus is the dawn that ends the long night.",
+"application": "Look for the light of Christ in a dark place in your own life or in the world."
+},
+"Isaiah 60:1": {
+"history": "Isaiah calls Jerusalem to arise and shine after the long years of exile.",
+"theology": "Arise, shine, for your light has come, and the glory of the Lord has risen upon you. God's glory shining on his people leads them to reflect it.",
+"application": "Let the light of Christ shine through you today by reflecting his kindness."
+},
+"Hebrews 1:1-2": {
+"history": "The author begins by explaining how God has spoken throughout history.",
+"theology": "Long ago, at many times and in many ways, God spoke to our fathers by the prophets, but in these last days he has spoken to us by his Son. Jesus is God's final and fullest word.",
+"application": "Listen to Jesus today as the fullest expression of what God wants to say."
+},
+"1 Timothy 1:15": {
+"history": "Paul writes to Timothy and states what he calls a trustworthy saying.",
+"theology": "Christ Jesus came into the world to save sinners, of whom I am the foremost. Paul never forgot his need for grace.",
+"application": "Stay humble about your need for Jesus, no matter how long you have followed him."
+},
+"2 Corinthians 9:15": {
+"history": "Paul ends his appeal for generosity by turning to the greatest gift.",
+"theology": "Thanks be to God for his inexpressible gift. The gift of Christ cannot be fully described.",
+"application": "Give thanks to God for Jesus in your own words today."
+},
+"Isaiah 40:3-4": {
+"history": "Isaiah comforts the exiles with the news that God is coming to lead them home. The Gospels apply this passage to John the Baptist.",
+"theology": "In the wilderness prepare the way of the Lord; make straight in the desert a highway for our God. Every valley shall be lifted up, and every mountain made low. God removes the obstacles that stand in the way of his coming.",
+"application": "Prepare your heart for Jesus by removing an obstacle that blocks you from him."
+},
+"Revelation 21:4": {
+"history": "John sees a new heaven and new earth in his vision near the end of the Bible.",
+"theology": "God will wipe away every tear from their eyes, and death shall be no more, neither shall there be mourning, nor crying, nor pain anymore. Suffering will be fully removed in the end.",
+"application": "Take comfort in this promise if you are grieving, and offer comfort to someone who is."
+},
+"Revelation 22:20": {
+"history": "These are among the closing words of the Bible.",
+"theology": "He who testifies to these things says, Surely I am coming soon. Amen. Come, Lord Jesus! The Bible ends with a prayer for Christ's return.",
+"application": "Pray this prayer today with longing for Christ's return."
+},
+"Luke 2:19": {
+"history": "After the shepherds tell what the angels had said, Luke records Mary's response.",
+"theology": "Mary treasured up all these things, pondering them in her heart. Reflection is a spiritual practice.",
+"application": "Take time to ponder what God has done in your life this year."
+},
+"Matthew 2:2": {
+"history": "Wise men from the East come to Jerusalem seeking the child born king of the Jews.",
+"theology": "Where is he who has been born king of the Jews? For we saw his star when it rose and have come to worship him. Seeking Jesus requires effort and leads to worship.",
+"application": "Seek Jesus with the same determination as the wise men."
+},
+"John 14:1-3": {
+"history": "Jesus comforts his troubled disciples on the night before his crucifixion.",
+"theology": "Let not your hearts be troubled. In my Father's house are many rooms. I will come again and take you to myself, that where I am you may be also. Jesus promises to return and be with his people.",
+"application": "Let the promise of Christ's return calm your troubled heart."
+},
+"1 Thessalonians 4:16-17": {
+"history": "Paul comforts a church worried about believers who had died.",
+"theology": "The Lord himself will descend from heaven with a cry of command, and the dead in Christ will rise first. Then we who are alive will be caught up together with them to meet the Lord, and so we will always be with the Lord. Death does not separate believers from Christ.",
+"application": "Encourage someone who has lost a loved one with this hope."
+},
+"Psalms 90:1-2": {
+"history": "This psalm is attributed to Moses and begins with praise for God as a dwelling place.",
+"theology": "Lord, you have been our dwelling place in all generations. Before the mountains were brought forth, from everlasting to everlasting you are God. God is eternal while we are temporary.",
+"application": "As the year ends, rest in the God who has been your home through every season."
+},
+"Revelation 1:8": {
+"history": "Jesus speaks to John at the opening of the book of Revelation.",
+"theology": "I am the Alpha and the Omega, says the Lord God, who is and who was and who is to come, the Almighty. God is present in every moment, from beginning to end.",
+"application": "Entrust the coming year to the one who is the beginning and the end."
+},
+"Isaiah 43:2": {
+"history": "God speaks to Israel through Isaiah to assure them of his presence.",
+"theology": "When you pass through the waters, I will be with you, and through the rivers, they shall not overwhelm you. When you walk through fire you shall not be burned. God promises his presence in hardship, not the absence of it.",
+"application": "Walk into the coming year trusting that God goes with you through whatever is ahead."
+},
+"Romans 8:28": {
+"history": "Paul writes this to believers who are suffering and groaning with creation for final redemption.",
+"theology": "For those who love God, all things work together for good, for those who are called according to his purpose. God works through all circumstances, including painful ones, for the good of his people, which is ultimately to be conformed to Christ.",
+"application": "Look back at this year and trust that God has been working in everything, including the hard parts."
+}
+};
+
+// One verse for every day of the year (Jan 1 = first entry, Dec 31 = last).
+// In a leap year, Dec 31 repeats the first verse.
+const DAILY_VERSES = [
+    // January
+    "Lamentations 3:22-23", "Psalms 90:12", "Isaiah 43:18-19", "2 Corinthians 5:17", "Proverbs 3:5", "Jeremiah 29:11", "Psalms 118:24", "Philippians 3:13-14", "Joshua 1:9", "Psalms 37:4", "Isaiah 41:10", "Deuteronomy 31:6", "Psalms 121:1-2", "Matthew 6:33", "Hebrews 12:1-2", "Psalms 143:8", "Proverbs 16:3", "Colossians 3:23", "Psalms 27:1", "Isaiah 40:31", "Romans 12:2", "Ephesians 3:20", "Psalms 37:5", "Numbers 6:24-26", "Psalms 119:105", "Exodus 14:14", "Joshua 24:15", "Psalms 62:5-6", "2 Peter 3:18", "Psalms 5:3", "Nehemiah 8:10",
+    // February
+    "John 3:16", "1 Corinthians 13:4", "1 John 4:19", "1 John 4:7-8", "Romans 5:8", "John 15:12-13", "Romans 8:38-39", "Psalms 136:1", "Ephesians 3:17-19", "Colossians 3:14", "1 Peter 4:8", "John 13:34-35", "Psalms 103:8", "1 John 3:18", "Proverbs 17:17", "Galatians 5:22", "Zephaniah 3:17", "Psalms 86:15", "Matthew 22:37-39", "Romans 12:9-10", "Ephesians 4:2-3", "1 Corinthians 16:14", "1 John 4:11", "Psalms 63:3", "Jeremiah 31:3", "Ephesians 5:2", "Luke 6:35", "Romans 13:8",
+    // March
+    "Philippians 4:6", "Philippians 4:7", "Isaiah 26:3", "John 14:27", "Matthew 11:28", "Psalms 46:10", "Psalms 23:1", "Psalms 23:4", "Psalms 4:8", "Colossians 3:15", "1 Peter 5:7", "Psalms 55:22", "Matthew 6:34", "John 16:33", "Romans 15:13", "Psalms 94:19", "Isaiah 32:17", "2 Thessalonians 3:16", "Psalms 29:11", "Psalms 34:4", "Proverbs 12:25", "Psalms 56:3-4", "Matthew 6:25-26", "Psalms 91:1-2", "Psalms 131:2", "Isaiah 30:15", "Psalms 62:1-2", "Habakkuk 3:17-18", "Psalms 16:8", "Psalms 138:3", "Psalms 3:5",
+    // April
+    "John 11:25-26", "Matthew 28:5-6", "1 Corinthians 15:57", "Romans 6:4", "1 Peter 1:3", "Luke 24:5-6", "Romans 10:9", "1 Corinthians 15:20", "Romans 8:11", "Colossians 3:1-2", "Hebrews 11:1", "Hebrews 11:6", "2 Corinthians 5:7", "Mark 9:23", "Matthew 17:20", "Romans 10:17", "Hebrews 10:23", "Romans 5:3-5", "Hebrews 6:19", "Psalms 42:11", "Romans 8:24-25", "1 Peter 1:8-9", "Titus 2:13", "Lamentations 3:25", "Psalms 130:5", "Isaiah 25:9", "Romans 12:12", "Psalms 71:14", "Psalms 33:20-22", "Mark 11:24",
+    // May
+    "Philippians 4:13", "Isaiah 40:29", "Psalms 28:7", "Psalms 18:2", "2 Corinthians 12:9", "Ephesians 6:10", "2 Timothy 1:7", "Psalms 31:24", "1 Chronicles 16:11", "Psalms 73:26", "Exodus 15:2", "Isaiah 12:2", "Nahum 1:7", "Psalms 46:1", "Deuteronomy 33:27", "Psalms 118:6", "2 Chronicles 15:7", "1 Corinthians 16:13", "Psalms 144:1", "Habakkuk 3:19", "Zechariah 4:6", "Romans 8:31", "Psalms 20:7", "Psalms 59:16", "Proverbs 18:10", "Isaiah 54:17", "1 Samuel 17:47", "Psalms 121:7-8", "Ephesians 3:16", "2 Corinthians 4:16", "Psalms 84:5",
+    // June
+    "Proverbs 2:6", "James 1:5", "Proverbs 4:7", "Psalms 32:8", "Proverbs 19:21", "Proverbs 11:14", "Psalms 25:4-5", "Isaiah 30:21", "Proverbs 9:10", "Proverbs 15:1", "Proverbs 27:17", "Proverbs 22:6", "Ecclesiastes 3:1", "Proverbs 14:12", "Psalms 111:10", "Proverbs 13:20", "Proverbs 4:23", "Proverbs 10:12", "Proverbs 21:2", "Proverbs 29:25", "Proverbs 31:30", "Proverbs 3:13", "Psalms 119:11", "Proverbs 16:9", "Proverbs 28:13", "Proverbs 12:15", "Proverbs 16:24", "Proverbs 17:22", "Proverbs 20:7", "Proverbs 24:3-4",
+    // July
+    "Ephesians 2:8", "Romans 3:23-24", "Romans 6:23", "John 8:36", "Galatians 5:1", "Romans 8:1", "Titus 3:5", "Ephesians 1:7", "1 John 1:9", "Psalms 103:12", "Isaiah 1:18", "Micah 7:18-19", "Acts 4:12", "John 14:6", "John 1:12", "Galatians 2:20", "1 Peter 2:9", "Romans 8:15-16", "2 Corinthians 5:21", "Colossians 2:6-7", "Psalms 139:14", "Jeremiah 1:5", "Ephesians 2:10", "1 John 3:1", "Romans 5:1", "Hebrews 4:16", "John 10:10", "John 3:17", "Isaiah 53:5", "1 Peter 2:24", "Psalms 51:10",
+    // August
+    "Psalms 100:4", "1 Thessalonians 5:16-18", "Psalms 107:1", "Psalms 95:1-2", "Colossians 4:2", "Matthew 7:7", "Jeremiah 33:3", "1 John 5:14", "James 5:16", "Matthew 6:9-10", "Psalms 145:3", "Psalms 150:6", "Psalms 34:1", "Hebrews 13:15", "Psalms 103:1-2", "Psalms 19:14", "Psalms 9:1", "Psalms 96:1-2", "Colossians 3:17", "Psalms 118:1", "Isaiah 6:3", "Revelation 4:11", "Psalms 8:3-4", "Psalms 147:3", "Luke 18:1", "Philippians 1:3-4", "Ephesians 5:19-20", "Psalms 66:1-2", "Daniel 2:20", "Psalms 113:3", "Psalms 145:18",
+    // September
+    "Galatians 6:9", "Micah 6:8", "James 1:2", "James 1:22", "Matthew 5:16", "Matthew 5:3", "Matthew 5:6", "Matthew 5:9", "Luke 6:31", "Romans 12:18", "Ephesians 4:32", "Colossians 3:12", "Philippians 2:3-4", "Philippians 2:14-15", "Galatians 6:2", "Hebrews 13:16", "1 Timothy 4:12", "Titus 2:7-8", "James 4:10", "1 Peter 3:15", "Matthew 20:26-28", "John 13:14-15", "Proverbs 11:25", "2 Corinthians 9:7", "Luke 6:38", "Acts 20:35", "1 John 3:17", "Matthew 25:40", "Isaiah 58:10", "James 2:17",
+    // October
+    "2 Timothy 3:16-17", "Hebrews 4:12", "Joshua 1:8", "Psalms 1:1-2", "Matthew 4:4", "John 17:17", "Isaiah 55:11", "Psalms 119:9", "Psalms 19:7", "John 8:31-32", "Psalms 119:130", "Romans 15:4", "Colossians 3:16", "1 Peter 2:2", "Jeremiah 15:16", "Luke 11:28", "Deuteronomy 6:5-6", "Isaiah 40:8", "Psalms 12:6", "Proverbs 30:5", "Matthew 24:35", "2 Peter 1:3", "John 15:5", "John 15:7", "Galatians 5:16", "Romans 8:5-6", "2 Peter 1:5-7", "Philippians 1:6", "Hebrews 5:14", "Ephesians 4:15", "1 Corinthians 3:6-7",
+    // November
+    "1 Chronicles 16:34", "Psalms 107:8-9", "Psalms 136:26", "Philippians 4:19", "Matthew 6:31-32", "Psalms 34:10", "Psalms 37:25", "Genesis 1:1", "Psalms 24:1", "Psalms 145:15-16", "Isaiah 46:4", "Deuteronomy 8:18", "Proverbs 10:22", "Malachi 3:10", "James 1:17", "2 Corinthians 9:8", "Psalms 65:11", "Psalms 85:12", "Psalms 116:12-13", "Psalms 118:29", "Psalms 92:1-2", "Psalms 105:1", "Ephesians 1:3", "Colossians 2:7", "Hebrews 12:28", "Lamentations 3:24", "Numbers 23:19", "Psalms 145:8-9", "Exodus 34:6", "Psalms 33:4",
+    // December
+    "Isaiah 9:6", "Luke 2:10-11", "Matthew 1:23", "John 1:14", "Micah 5:2", "Isaiah 7:14", "Luke 1:37", "Luke 1:46-47", "Luke 2:14", "Galatians 4:4-5", "Philippians 2:5-7", "Titus 2:11", "Isaiah 11:1-2", "Matthew 2:10-11", "John 1:9", "Luke 1:78-79", "Isaiah 60:1", "Hebrews 1:1-2", "1 Timothy 1:15", "2 Corinthians 9:15", "Isaiah 40:3-4", "Revelation 21:4", "Revelation 22:20", "Luke 2:19", "Matthew 2:2", "John 14:1-3", "1 Thessalonians 4:16-17", "Psalms 90:1-2", "Revelation 1:8", "Isaiah 43:2", "Romans 8:28"
 ];
 
-const VOTD_HISTORY_KEY = "bgs-votd-history-v2";
-
-function getVotdHistory() {
-    try {
-        return JSON.parse(localStorage.getItem(VOTD_HISTORY_KEY) || "[]");
-    } catch (_) {
-        return [];
-    }
+function dayOfYear(date) {
+    const start = new Date(date.getFullYear(), 0, 1);
+    const current = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    return Math.round((current - start) / 86400000) + 1;
 }
 
-function getNextNonRepeatingVotd() {
-    const total = detailedVerses.length;
-    let history = getVotdHistory();
-
-    // Start a fresh rotation once every verse has been shown
-    if (history.length >= total) {
-        history = [history[history.length - 1]];
-    }
-
-    const remaining = [];
-    for (let i = 0; i < total; i++) {
-        if (!history.includes(i)) remaining.push(i);
-    }
-
-    const nextIndex = remaining[Math.floor(Math.random() * remaining.length)];
-    history.push(nextIndex);
-    localStorage.setItem(VOTD_HISTORY_KEY, JSON.stringify(history));
-
-    loadVerseOfDay(nextIndex);
+function getVerseDate(offset) {
+    const d = new Date();
+    d.setHours(12, 0, 0, 0);
+    d.setDate(d.getDate() + offset);
+    return d;
 }
 
-function getInitialIndex() {
-    const history = getVotdHistory();
-    if (history.length > 0) {
-        return history[history.length - 1];
-    }
-    const randomIndex = Math.floor(Math.random() * detailedVerses.length);
-    localStorage.setItem(VOTD_HISTORY_KEY, JSON.stringify([randomIndex]));
-    return randomIndex;
+function todayKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
 
-async function loadVerseOfDay(index = null) {
-    if (index === null) {
-        index = getInitialIndex();
-    }
+function getDailyRef(date) {
+    return DAILY_VERSES[(dayOfYear(date) - 1) % DAILY_VERSES.length];
+}
 
-    state.currentVotdIndex = index;
-    const selected = detailedVerses[index % detailedVerses.length];
+async function loadVerseOfDay() {
+    const date = getVerseDate(state.votdOffset);
+    const ref = getDailyRef(date);
+    const note = VERSE_NOTES[ref];
 
-    $("votd-ref").textContent = selected.ref;
+    state.votdLoadedDay = todayKey();
+
+    const dateLabel = date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    $("votd-date").textContent = state.votdOffset === 0 ? `Today · ${dateLabel}` : dateLabel;
+    $("votd-ref").textContent = ref;
     $("votd-version-badge").textContent = state.version;
     $("votd-text").textContent = "Loading scripture...";
 
-    $("votd-explanation").innerHTML = `
-        <div class="space-y-5">
-            <div class="space-y-1.5">
-                <div class="flex items-center space-x-1.5 text-xs font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400">
-                    <i data-lucide="landmark" class="w-4 h-4"></i>
-                    <span class="text-sm">Historical Context</span>
+    const card = $("votd-study-card");
+    if (note) {
+        card.classList.remove("hidden");
+        $("votd-explanation").innerHTML = `
+            <div class="space-y-5">
+                <div class="space-y-1.5">
+                    <div class="flex items-center space-x-1.5 text-xs font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400">
+                        <i data-lucide="landmark" class="w-4 h-4"></i>
+                        <span class="text-sm">Historical Context</span>
+                    </div>
+                    <p class="text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed">${escapeHTML(note.history)}</p>
                 </div>
-                <p class="text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed">${escapeHTML(selected.history)}</p>
-            </div>
 
-            <div class="border-t border-slate-100 dark:border-slate-800/80 pt-4 space-y-1.5">
-                <div class="flex items-center space-x-1.5 text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                    <i data-lucide="scroll" class="w-4 h-4"></i>
-                    <span class="text-sm">Theological Insights</span>
+                <div class="border-t border-slate-100 dark:border-slate-800/80 pt-4 space-y-1.5">
+                    <div class="flex items-center space-x-1.5 text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                        <i data-lucide="scroll" class="w-4 h-4"></i>
+                        <span class="text-sm">Theological Insights</span>
+                    </div>
+                    <p class="text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed">${escapeHTML(note.theology)}</p>
                 </div>
-                <p class="text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed">${escapeHTML(selected.theology)}</p>
-            </div>
 
-            <div class="border-t border-slate-100 dark:border-slate-800/80 pt-4 space-y-1.5">
-                <div class="flex items-center space-x-1.5 text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                    <i data-lucide="compass" class="w-4 h-4"></i>
-                    <span class="text-sm">Life Application</span>
+                <div class="border-t border-slate-100 dark:border-slate-800/80 pt-4 space-y-1.5">
+                    <div class="flex items-center space-x-1.5 text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                        <i data-lucide="compass" class="w-4 h-4"></i>
+                        <span class="text-sm">Life Application</span>
+                    </div>
+                    <p class="text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed">${escapeHTML(note.application)}</p>
                 </div>
-                <p class="text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed">${escapeHTML(selected.application)}</p>
             </div>
-        </div>
-    `;
+        `;
+    } else {
+        card.classList.add("hidden");
+    }
 
     if (window.lucide) lucide.createIcons();
 
     try {
         const apiVersion = getVersionInfo(state.version).api;
-        const data = await fetchPassage(selected.ref, apiVersion);
+        const data = await fetchPassage(ref, apiVersion);
         if (data && data.text) {
-            $("votd-text").textContent = `"${data.text.trim()}"`;
+            // Ignore the result if the person has already moved to another day
+            if ($("votd-ref").textContent === ref) {
+                $("votd-text").textContent = `"${data.text.trim()}"`;
+            }
         } else {
             throw new Error("No text returned");
         }
     } catch (e) {
         console.error("Verse of the day failed:", e);
+        if (e.name === "UnsupportedVersionError" && dropUnsupportedVersion(state.version)) {
+            return loadVerseOfDay();
+        }
         $("votd-text").textContent = `Unable to load this verse in ${state.version}. Check your connection or try another version.`;
     }
 }
