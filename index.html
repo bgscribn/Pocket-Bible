@@ -333,6 +333,8 @@
             <div class="hero-card isolate relative overflow-hidden rounded-3xl bg-gradient-to-br from-brand-700 via-brand-600 to-brand-900 p-6 text-white shadow-xl border border-brand-500/30 space-y-4">
                 <div class="absolute -right-4 -bottom-4 w-32 h-32 bg-white/10 rounded-full blur-xl pointer-events-none"></div>
 
+                <div id="votd-theme" class="!mt-0 text-[11px] font-bold uppercase tracking-[0.2em] text-amber-200/90"></div>
+
                 <div class="flex justify-between items-center">
                     <span class="px-3.5 py-1 bg-white/15 backdrop-blur-md rounded-full text-xs font-bold uppercase tracking-wider text-brand-100 border border-white/10 flex items-center space-x-1.5">
                         <i data-lucide="sparkles" class="w-3.5 h-3.5 text-amber-300"></i>
@@ -3134,6 +3136,21 @@ const VERSE_NOTES = {
 
 // One verse for every day of the year (Jan 1 = first entry, Dec 31 = last).
 // In a leap year, Dec 31 repeats the first verse.
+const MONTH_THEMES = [
+    "New Beginnings",
+    "Love",
+    "Peace & Rest",
+    "Resurrection & Faith",
+    "Strength & Courage",
+    "Wisdom & Guidance",
+    "Grace & Salvation",
+    "Prayer & Praise",
+    "Character & Service",
+    "God's Word",
+    "Gratitude & Provision",
+    "Christmas & Hope"
+];
+
 const DAILY_VERSES = [
     // January
     "Lamentations 3:22-23", "Psalms 90:12", "Isaiah 43:18-19", "2 Corinthians 5:17", "Proverbs 3:5", "Jeremiah 29:11", "Psalms 118:24", "Philippians 3:13-14", "Joshua 1:9", "Psalms 37:4", "Isaiah 41:10", "Deuteronomy 31:6", "Psalms 121:1-2", "Matthew 6:33", "Hebrews 12:1-2", "Psalms 143:8", "Proverbs 16:3", "Colossians 3:23", "Psalms 27:1", "Isaiah 40:31", "Romans 12:2", "Ephesians 3:20", "Psalms 37:5", "Numbers 6:24-26", "Psalms 119:105", "Exodus 14:14", "Joshua 24:15", "Psalms 62:5-6", "2 Peter 3:18", "Psalms 5:3", "Nehemiah 8:10",
@@ -3191,6 +3208,8 @@ async function loadVerseOfDay() {
     state.votdLoadedDay = todayKey();
 
     const dateLabel = date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const monthName = date.toLocaleDateString("en-US", { month: "long" });
+    $("votd-theme").textContent = `${monthName} · ${MONTH_THEMES[date.getMonth()]}`;
     $("votd-date").textContent = state.votdOffset === 0 ? `Today · ${dateLabel}` : dateLabel;
     $("votd-ref").textContent = ref;
     $("votd-version-badge").textContent = state.version;
